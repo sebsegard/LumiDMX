@@ -1,0 +1,33 @@
+name: Idée / amélioration
+description: Proposer une nouvelle fonction ou une amélioration
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Décris plutôt le besoin (ce que tu veux faire en régie) que la solution technique.
+  - type: textarea
+    id: need
+    attributes:
+      label: Le besoin
+      description: Quelle situation ou quel problème cette idée résoudrait-elle ?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Ce que tu proposes
+      description: Comment imagines-tu la fonction (interface, contrôleur MIDI, télécommande…) ?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Contournements ou alternatives
+      description: Comment fais-tu aujourd'hui ? Un autre logiciel le fait-il ?
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution
+      options:
+        - label: Je suis prêt·e à proposer une pull request pour cette idée

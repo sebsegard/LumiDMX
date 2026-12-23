@@ -1,0 +1,71 @@
+name: Bug
+description: Signaler un problème ou un comportement inattendu
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Merci de prendre le temps de signaler ce problème. Vérifie d'abord qu'il n'a pas déjà été signalé.
+  - type: input
+    id: version
+    attributes:
+      label: Version de LumiDMX
+      description: Affichée au démarrage du moteur, ou dans le nom du fichier téléchargé.
+      placeholder: "0.1.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Système
+      options:
+        - Windows
+        - Linux
+        - macOS
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: Installation
+      options:
+        - Installateur (setup .exe, .deb, .dmg)
+        - Archive portable (.zip, .tar.gz)
+        - Compilé depuis les sources
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: Matériel
+      description: Interface DMX (Open DMX, Art-Net…), contrôleurs MIDI, tablette…
+      placeholder: "Open DMX USB, Behringer BCF2000"
+  - type: textarea
+    id: steps
+    attributes:
+      label: Étapes pour reproduire
+      placeholder: |
+        1. Ouvrir l'onglet …
+        2. Cliquer sur …
+        3. …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Ce qui était attendu
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Ce qui s'est passé
+      description: Captures d'écran bienvenues.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Messages de la console
+      description: Messages affichés dans la fenêtre du moteur, s'il y en a.
+      render: text

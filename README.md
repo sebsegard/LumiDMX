@@ -184,6 +184,11 @@ décrit dans `Cargo.toml`).
 - [CLAUDE.md](CLAUDE.md) : contexte de travail pour Claude Code (commandes, conventions, pièges).
 - Le code est commenté en français.
 
+## Contribuer
+
+Bugs, idées et pull requests sont les bienvenus : voir [CONTRIBUTING.md](CONTRIBUTING.md). Chaque
+contribution est relue et validée par le mainteneur avant d'être intégrée.
+
 ## Licence
 
 LumiDMX est un logiciel libre, distribué sous licence **GNU GPL v3 ou ultérieure** (voir

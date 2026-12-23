@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Guide de contribution
+    url: https://github.com/sebsegard/LumiDMX/blob/main/CONTRIBUTING.md
+    about: Comment signaler un bug, proposer une idée ou une modification.
+  - name: Documentation
+    url: https://github.com/sebsegard/LumiDMX#readme
+    about: Installation, fonctions et options de lancement.
