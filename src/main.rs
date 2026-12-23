@@ -48,9 +48,57 @@ struct Args {
     /// Liste les interfaces DMX détectées et quitte
     #[arg(long)]
     list: bool,
-    /// Dossier des données : show.json et fixtures/ (fixtures QLC+ et OFL ajoutées)
-    #[arg(long, default_value = "data")]
-    data: std::path::PathBuf,
+    /// Dossier des données (projets, fixtures ajoutées, musiques, réglages). Par défaut : `data/`
+    /// du dossier courant ou de l'exécutable s'il existe (mode portable), sinon le dossier
+    /// utilisateur du système (voir `default_data_dir`).
+    #[arg(long)]
+    data: Option<std::path::PathBuf>,
+    /// Ouvre l'interface dans le navigateur au démarrage (raccourcis des installateurs). Si LumiDMX
+    /// tourne déjà, ouvre simplement son interface.
+    #[arg(long)]
+    open: bool,
+}
+
+/// Dossier des données par défaut.
+/// - Mode portable : un dossier `data/` existe déjà dans le dossier courant ou à côté de
+///   l'exécutable (archive décompressée, dossier de développement) : on le garde.
+/// - Sinon (version installée : le dossier du programme n'est pas modifiable) :
+///   Windows `%LOCALAPPDATA%\LumiDMX`, macOS `~/Library/Application Support/LumiDMX`,
+///   Linux `$XDG_DATA_HOME/lumidmx` (par défaut `~/.local/share/lumidmx`).
+fn default_data_dir() -> std::path::PathBuf {
+    use std::path::PathBuf;
+    let local = PathBuf::from("data");
+    if local.is_dir() {
+        return local;
+    }
+    if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.join("data"))) {
+        if dir.is_dir() {
+            return dir;
+        }
+    }
+    let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let user = if cfg!(windows) {
+        env("LOCALAPPDATA").or_else(|| env("APPDATA")).map(|d| d.join("LumiDMX"))
+    } else if cfg!(target_os = "macos") {
+        env("HOME").map(|h| h.join("Library/Application Support/LumiDMX"))
+    } else {
+        env("XDG_DATA_HOME").map(|d| d.join("lumidmx")).or_else(|| env("HOME").map(|h| h.join(".local/share/lumidmx")))
+    };
+    user.unwrap_or(local)
+}
+
+/// Ouvre une adresse dans le navigateur par défaut du système (sans attendre).
+fn open_browser(url: &str) {
+    let res = if cfg!(windows) {
+        std::process::Command::new("cmd").args(["/C", "start", "", url]).spawn()
+    } else if cfg!(target_os = "macos") {
+        std::process::Command::new("open").arg(url).spawn()
+    } else {
+        std::process::Command::new("xdg-open").arg(url).spawn()
+    };
+    if let Err(e) = res {
+        tracing::warn!("navigateur non ouvert ({e}) : ouvrir {url} à la main");
+    }
 }
 
 /// Démarrage : options, moteur, threads temps réel (DMX, MIDI), puis serveurs web.
@@ -79,19 +127,33 @@ async fn main() {
         }
     };
 
+    // Le port HTTP est pris avant de démarrer le moteur : si LumiDMX tourne déjà (double-clic sur le
+    // raccourci), on ouvre simplement son interface au lieu de lancer une seconde console.
+    let addr = SocketAddr::from(([0, 0, 0, 0], args.port));
+    let listener = match tokio::net::TcpListener::bind(addr).await {
+        Ok(l) => l,
+        Err(e) if args.open && e.kind() == std::io::ErrorKind::AddrInUse => {
+            println!("LumiDMX tourne déjà : ouverture de son interface.");
+            open_browser(&format!("http://localhost:{}", args.port));
+            return;
+        }
+        Err(e) => {
+            eprintln!("impossible d'écouter sur {addr} : {e}");
+            std::process::exit(1);
+        }
+    };
+
+    let data = args.data.clone().unwrap_or_else(default_data_dir);
+    println!("Données : {}", data.display());
     // Le moteur charge la bibliothèque de fixtures et le dernier projet depuis le dossier data/.
-    let engine = engine::Engine::new(args.data.clone());
+    let engine = engine::Engine::new(data.clone());
     // Thread de sortie : c'est lui qui « fait tourner » la console (rendu à chaque trame,
     // avance des timelines, publication des niveaux), même sans interface DMX branchée.
     dmx::spawn_output(engine.clone(), spec, args.rate);
     midi::spawn(engine.clone());
 
-    // HTTP sur toutes les interfaces : la console est joignable depuis un téléphone du même réseau.
-    let addr = SocketAddr::from(([0, 0, 0, 0], args.port));
-    let listener = tokio::net::TcpListener::bind(addr).await.unwrap_or_else(|e| {
-        eprintln!("impossible d'écouter sur {addr} : {e}");
-        std::process::exit(1);
-    });
+    // HTTP sur toutes les interfaces (port pris plus haut) : la console est joignable depuis un
+    // téléphone du même réseau.
     let ips = tls::local_ips();
     // HTTPS : même interface, certificat signé par l'autorité locale. Nécessaire uniquement pour
     // installer la télécommande comme application (PWA) sur Android, qui exige un contexte sécurisé.
@@ -101,7 +163,7 @@ async fn main() {
     if !args.no_https {
         #[allow(deprecated)] // fournisseur « ring » : pas de dépendance à CMake/NASM pour compiler
         let _ = rustls::crypto::ring::default_provider().install_default();
-        match tls::prepare(&args.data.join("tls"), &ips) {
+        match tls::prepare(&data.join("tls"), &ips) {
             Ok(files) => match axum_server::tls_rustls::RustlsConfig::from_pem(files.cert_pem.into_bytes(), files.key_pem.into_bytes()).await {
                 Ok(cfg) => {
                     https_port = Some(args.https_port);
@@ -128,6 +190,10 @@ async fn main() {
             println!("  télécommande installable : https://{ip}:{p}/?remote");
         }
     }
+    if args.open {
+        open_browser(&format!("http://localhost:{}", args.port));
+    }
+    println!("Fermer cette fenêtre (ou Ctrl+C) arrête LumiDMX.");
     // Serveur HTTP principal, jusqu'à Ctrl+C (les threads DMX et MIDI s'arrêtent avec le processus).
     let net = server::NetInfo::new(&ips, args.port, https_port, ca_der);
     axum::serve(listener, server::router(engine, net))

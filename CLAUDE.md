@@ -90,10 +90,21 @@ PowerShell (Windows). Rafraîchir le PATH si cargo / node introuvables :
   les clips sur les mesures. Pour une pulsation sur le kick, utiliser la forme Beam « chase »
   (attaque sur le temps), pas « pulse » (maximum au milieu du temps).
 
-## Releases
+## Releases et installateurs
 
-Le workflow `.github/workflows/release.yml` compile Windows, Linux et macOS quand on pousse une
-étiquette `vX.Y.Z` (et à la demande) et publie les archives dans la release GitHub. Penser à
-augmenter `version` dans `Cargo.toml`. L'exécutable est autonome (interface, fixtures intégrées et
-gobos embarqués) ; il crée `data/` au premier lancement. Sous Windows, l'OpenDMX demande le pilote
-FTDI D2XX ; sous Linux, `libasound2` pour le son.
+- Dépôt : https://github.com/sebsegard/LumiDMX (branche `main`). Identité Git du dépôt : adresse
+  GitHub masquée (configurée localement).
+- `.github/workflows/release.yml` : à chaque push sur `main` qui touche le code (pas `*.md` /
+  `docs/`), compile et teste Windows, Linux, macOS (binaire universel via `lipo`) et fabrique les
+  archives portables + installateurs (artefacts du run). Sur une étiquette `vX.Y.Z` : publiés dans
+  la release. Penser à augmenter `version` dans `Cargo.toml` avant d'étiqueter.
+- Empaquetage : `packaging/windows/lumidmx.iss` (Inno Setup, raccourcis `--open`, pare-feu),
+  `packaging/linux/lumidmx.desktop` + `[package.metadata.deb]` dans `Cargo.toml` (cargo-deb),
+  `packaging/macos/make-dmg.sh` (LumiDMX.app qui lance le moteur dans Terminal, puis .dmg).
+- Dossier de données par défaut (`default_data_dir` dans `main.rs`) : `./data` ou `data/` à côté de
+  l'exécutable s'il existe (portable, cas du PC de développement), sinon le dossier utilisateur
+  (`%LOCALAPPDATA%\LumiDMX`, `~/.local/share/lumidmx`, `~/Library/Application Support/LumiDMX`).
+- `--open` ouvre le navigateur ; si le port est déjà pris (LumiDMX déjà lancé), ouvre l'interface
+  existante et quitte.
+- Dépôt privé : les minutes macOS de GitHub Actions comptent 10 fois ; éviter les pushes inutiles
+  (regrouper les commits) ou rendre le dépôt public (minutes illimitées).

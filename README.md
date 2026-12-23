@@ -105,19 +105,34 @@ Fonctionnement interne : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Installation
 
-### Depuis une release (le plus simple)
-1. Télécharger l'archive de sa plateforme dans les **Releases** du dépôt (Windows, Linux, macOS
-   Apple Silicon ou Intel) et la décompresser.
-2. Lancer `lumidmx` (`lumidmx.exe` sous Windows), puis ouvrir http://localhost:8080.
-   Le dossier `data/` (projets, réglages) est créé à côté au premier lancement.
+### Installateurs (recommandé)
+Dans les **Releases** du dépôt :
+
+| Système | Fichier | Installation |
+|---|---|---|
+| Windows | `lumidmx-X.Y.Z-windows-x64-setup.exe` | assistant : menu Démarrer, raccourci bureau, règle de pare-feu (réseau privé) |
+| Linux (Debian, Ubuntu…) | `lumidmx_X.Y.Z_amd64.deb` | `sudo apt install ./lumidmx_X.Y.Z_amd64.deb`, puis « LumiDMX » dans le menu des applications |
+| macOS (Apple Silicon et Intel) | `lumidmx-X.Y.Z-macos-universal.dmg` | glisser LumiDMX dans Applications ; application non signée : clic droit › Ouvrir la 1re fois |
+
+Le raccourci lance LumiDMX dans une fenêtre de console (le journal ; la fermer arrête LumiDMX) et
+ouvre l'interface dans le navigateur. Un second lancement ouvre simplement l'interface.
+
+Les **données** (projets, fixtures ajoutées, musiques, réglages) vont dans le dossier utilisateur :
+`%LOCALAPPDATA%\LumiDMX` (Windows), `~/.local/share/lumidmx` (Linux),
+`~/Library/Application Support/LumiDMX` (macOS). Une désinstallation ne les supprime pas.
 
 Selon le système :
-- **Windows** : pour l'Open DMX, installer le pilote FTDI **D2XX** (CDM). Au premier lancement,
-  autoriser l'application dans le pare-feu (réseau privé) : télécommande et Art-Net en ont besoin.
-- **Linux** : paquet `libasound2` (son et MIDI). Open DMX par le port série `/dev/ttyUSB0`
-  (utilisateur dans le groupe `dialout`) ou par D2XX (`libftd2xx`, pilote `ftdi_sio` détaché).
-- **macOS** : application non signée → clic droit › Ouvrir au premier lancement. Open DMX : passer le
-  port avec `--output /dev/cu.usbserial-…` ; Art-Net et MIDI fonctionnent directement.
+- **Windows** : pour l'Open DMX, installer le pilote FTDI **D2XX** (CDM).
+- **Linux** : Open DMX par le port série `/dev/ttyUSB0` (utilisateur dans le groupe `dialout`) ou par
+  D2XX (`libftd2xx`, pilote `ftdi_sio` détaché).
+- **macOS** : Open DMX : lancer avec `--output /dev/cu.usbserial-…` ; Art-Net et MIDI fonctionnent
+  directement.
+
+### Archives portables
+Les releases contiennent aussi des archives (`.zip`, `.tar.gz`) : décompresser, lancer `lumidmx`
+(`lumidmx.exe`), puis ouvrir http://localhost:8080. Pour garder les données à côté de l'exécutable
+(clé USB…), créer un dossier `data/` à côté de lui : il est alors utilisé à la place du dossier
+utilisateur.
 
 ### Options de lancement
 ```text
@@ -128,6 +143,7 @@ lumidmx --output ftd2xx:0 --rate 40
 lumidmx --output /dev/ttyUSB0      port série (Linux)
 lumidmx --port 8080 --https-port 8443 --no-https
 lumidmx --data D:\Shows\concert    autre dossier de données
+lumidmx --open                     ouvre l'interface dans le navigateur au démarrage
 ```
 Depuis un téléphone ou une tablette du même réseau : l'adresse `http://<ip-du-pc>:8080` est affichée
 au démarrage (`https://…:8443/?remote` pour la télécommande installable).
@@ -153,8 +169,11 @@ Développement de l'interface : lancer le moteur, puis `npm run dev` dans `web/`
 Sous Windows, si le chemin du projet est très long, l'édition des liens peut échouer (LNK1104) :
 utiliser un dossier cible court, par exemple `$env:CARGO_TARGET_DIR = "C:\build\lumidmx"`.
 
-Les releases sont produites par GitHub Actions (`.github/workflows/release.yml`) quand on pousse une
-étiquette `vX.Y.Z`.
+Archives et installateurs sont produits par GitHub Actions (`.github/workflows/release.yml`) : à
+chaque push sur `main` qui touche le code (téléchargeables dans l'onglet Actions), et publiés dans
+une release quand on pousse une étiquette `vX.Y.Z`. Fichiers d'empaquetage : `packaging/`
+(Inno Setup pour Windows, `.desktop` pour Linux, script `.app` / `.dmg` pour macOS ; le `.deb` est
+décrit dans `Cargo.toml`).
 
 ---
 

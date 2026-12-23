@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=LumiDMX
+GenericName=Console lumière DMX
+Comment=Console lumière DMX : live, scènes, effets, timelines, MIDI, 3D
+Exec=lumidmx --open
+Icon=lumidmx
+Terminal=true
+Categories=AudioVideo;Audio;Midi;
+Keywords=DMX;lumière;light;ArtNet;MIDI;
+StartupNotify=false
