@@ -1,0 +1,81 @@
+// Aides pour scènes, chasers et playbacks.
+// Partagées entre plusieurs vues (Programmer, Scènes, Live, télécommande) ;
+// elles lisent `dmx` et envoient les commandes correspondantes au moteur.
+import { dmx, cmd, type Target } from './dmx.svelte';
+
+/** Nombre de pages de playbacks de la vue Live (slot absolu = page × perPage() + index). */
+export const PAGES = 8;
+/** Emplacements par page selon la disposition Live (lignes × colonnes). */
+export const perPage = () => dmx.live.rows * dmx.live.cols;
+
+/** Libellés des modes de chaser. */
+export const MODE_LABEL = {
+  loop: 'Boucle',
+  pingPong: 'Aller-retour',
+  random: 'Aléatoire',
+  once: 'Une fois',
+} as const;
+
+/** Nom de la scène ou du chaser visé (« ? » s'il a été supprimé). */
+export function targetName(t: Target): string {
+  if (t.kind === 'scene') return dmx.scenes.find((s) => s.id === t.id)?.name ?? '?';
+  return dmx.chasers.find((c) => c.id === t.id)?.name ?? '?';
+}
+
+export function sceneName(id: number): string {
+  return dmx.scenes.find((s) => s.id === id)?.name ?? '?';
+}
+
+/** Affecte au premier emplacement libre ; renvoie l'emplacement ou null si tout est pris. */
+export function assignToFreeSlot(target: Target): number | null {
+  const used = new Set(dmx.playbacks.map((p) => p.slot));
+  for (let s = 0; s < perPage() * PAGES; s++) {
+    if (!used.has(s)) {
+      cmd({ t: 'playbackAssign', slot: s, target, fade_in_ms: null, fade_out_ms: null, button: null });
+      return s;
+    }
+  }
+  return null;
+}
+
+/** Groupe entièrement compris dans la sélection (plusieurs groupes peuvent l'être en même temps). */
+export function groupActive(ids: number[]): boolean {
+  return ids.length > 0 && ids.every((i) => dmx.selection.includes(i));
+}
+
+/** Ajoute le groupe à la sélection, ou le retire s'il y est déjà (les autres groupes restent). */
+export function toggleGroup(ids: number[]) {
+  const sel = groupActive(ids) ? dmx.selection.filter((i) => !ids.includes(i)) : [...dmx.selection, ...ids.filter((i) => !dmx.selection.includes(i))];
+  cmd({ t: 'select', ids: sel });
+}
+
+/** Effets live allumés (pouvant être inclus dans une scène). */
+export function fxOnCount(): number {
+  return dmx.fx.filter((e) => e.on).length;
+}
+
+/** Demande s'il faut inclure les effets allumés (true / false), ou null si annulé. */
+export function askWithFx(): boolean | null {
+  const n = fxOnCount();
+  if (n === 0) return false;
+  if (programmerEmpty()) return confirm(`Le programmer est vide : enregistrer les ${n} effet(s) allumé(s) dans la scène ?`) ? true : null;
+  return confirm(`Inclure aussi les ${n} effet(s) allumé(s) dans la scène ?\n(OK = oui, Annuler = valeurs du programmer seules)`);
+}
+
+/** Enregistre le programmer (et éventuellement les effets allumés) dans une nouvelle scène. */
+export function recordScene(folder: string | null = null) {
+  const withFx = askWithFx();
+  if (withFx === null) return;
+  const name = prompt(`Nom de la nouvelle scène${folder ? ` (dans « ${folder} »)` : ''} :`, `Scène ${dmx.scenes.length + 1}`)?.trim();
+  if (name) cmd({ t: 'sceneRecord', id: null, name, folder, with_fx: withFx });
+}
+
+/** Aucune valeur posée dans le programmer. */
+export function programmerEmpty(): boolean {
+  return !Object.values(dmx.programmer).some((v) => v.some((x) => x !== null));
+}
+
+/** Rien à enregistrer : ni valeurs dans le programmer, ni effet allumé. */
+export function nothingToRecord(): boolean {
+  return programmerEmpty() && fxOnCount() === 0;
+}

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE FixtureDefinition>
+<FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition">
+ <Creator>
+  <Name>LumiDMX</Name>
+  <Version>0.1</Version>
+  <Author>LumiDMX</Author>
+ </Creator>
+ <Manufacturer>Generic</Manufacturer>
+ <Model>Dimmer</Model>
+ <Type>Dimmer</Type>
+ <Channel Name="Intensité">
+  <Group Byte="0">Intensity</Group>
+  <Capability Min="0" Max="255">Intensité 0-100%</Capability>
+ </Channel>
+ <Mode Name="1 canal">
+  <Channel Number="0">Intensité</Channel>
+ </Mode>
+</FixtureDefinition>

@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE FixtureDefinition>
+<FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition">
+ <Creator>
+  <Name>LumiDMX</Name>
+  <Version>0.1</Version>
+  <Author>LumiDMX</Author>
+ </Creator>
+ <Manufacturer>Generic</Manufacturer>
+ <Model>LED PAR RGB 7ch</Model>
+ <Type>Color Changer</Type>
+ <Channel Name="Dimmer">
+  <Group Byte="0">Intensity</Group>
+  <Capability Min="0" Max="255">Intensité 0-100%</Capability>
+ </Channel>
+ <Channel Name="Rouge">
+  <Group Byte="0">Intensity</Group>
+  <Colour>Red</Colour>
+  <Capability Min="0" Max="255">Rouge</Capability>
+ </Channel>
+ <Channel Name="Vert">
+  <Group Byte="0">Intensity</Group>
+  <Colour>Green</Colour>
+  <Capability Min="0" Max="255">Vert</Capability>
+ </Channel>
+ <Channel Name="Bleu">
+  <Group Byte="0">Intensity</Group>
+  <Colour>Blue</Colour>
+  <Capability Min="0" Max="255">Bleu</Capability>
+ </Channel>
+ <Channel Name="Strobe">
+  <Group Byte="0">Shutter</Group>
+  <Capability Min="0" Max="9">Ouvert</Capability>
+  <Capability Min="10" Max="255">Strobe lent → rapide</Capability>
+ </Channel>
+ <Channel Name="Programme">
+  <Group Byte="0">Effect</Group>
+  <Capability Min="0" Max="50">Manuel</Capability>
+  <Capability Min="51" Max="100">Saut de couleurs</Capability>
+  <Capability Min="101" Max="150">Fondu de couleurs</Capability>
+  <Capability Min="151" Max="200">Pulsation</Capability>
+  <Capability Min="201" Max="255">Son</Capability>
+ </Channel>
+ <Channel Name="Vitesse programme">
+  <Group Byte="0">Speed</Group>
+  <Capability Min="0" Max="255">Lent → rapide</Capability>
+ </Channel>
+ <Mode Name="7 canaux">
+  <Channel Number="0">Dimmer</Channel>
+  <Channel Number="1">Rouge</Channel>
+  <Channel Number="2">Vert</Channel>
+  <Channel Number="3">Bleu</Channel>
+  <Channel Number="4">Strobe</Channel>
+  <Channel Number="5">Programme</Channel>
+  <Channel Number="6">Vitesse programme</Channel>
+ </Mode>
+ <Mode Name="3 canaux (RGB)">
+  <Channel Number="0">Rouge</Channel>
+  <Channel Number="1">Vert</Channel>
+  <Channel Number="2">Bleu</Channel>
+ </Mode>
+</FixtureDefinition>

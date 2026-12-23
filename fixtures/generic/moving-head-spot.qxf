@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE FixtureDefinition>
+<FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition">
+ <Creator>
+  <Name>LumiDMX</Name>
+  <Version>0.1</Version>
+  <Author>LumiDMX</Author>
+ </Creator>
+ <Manufacturer>Generic</Manufacturer>
+ <Model>Moving Head Spot</Model>
+ <Type>Moving Head</Type>
+ <Channel Name="Pan" Preset="PositionPan"/>
+ <Channel Name="Pan fin" Preset="PositionPanFine"/>
+ <Channel Name="Tilt" Preset="PositionTilt"/>
+ <Channel Name="Tilt fin" Preset="PositionTiltFine"/>
+ <Channel Name="Vitesse Pan/Tilt" Preset="SpeedPanTiltFastSlow"/>
+ <Channel Name="Dimmer" Preset="IntensityMasterDimmer"/>
+ <Channel Name="Shutter" Default="8">
+  <Group Byte="0">Shutter</Group>
+  <Capability Min="0" Max="7">Fermé</Capability>
+  <Capability Min="8" Max="15">Ouvert</Capability>
+  <Capability Min="16" Max="131">Strobe lent → rapide</Capability>
+  <Capability Min="132" Max="255">Ouvert</Capability>
+ </Channel>
+ <Channel Name="Roue de couleurs">
+  <Group Byte="0">Colour</Group>
+  <Capability Min="0" Max="9" Color="#ffffff">Blanc</Capability>
+  <Capability Min="10" Max="19" Color="#ff0000">Rouge</Capability>
+  <Capability Min="20" Max="29" Color="#ff7f00">Orange</Capability>
+  <Capability Min="30" Max="39" Color="#ffff00">Jaune</Capability>
+  <Capability Min="40" Max="49" Color="#00ff00">Vert</Capability>
+  <Capability Min="50" Max="59" Color="#00ffff">Cyan</Capability>
+  <Capability Min="60" Max="69" Color="#0000ff">Bleu</Capability>
+  <Capability Min="70" Max="79" Color="#ff00ff">Magenta</Capability>
+  <Capability Min="80" Max="127">Demi-couleurs</Capability>
+  <Capability Min="128" Max="255">Rotation lent → rapide</Capability>
+ </Channel>
+ <Channel Name="Gobo">
+  <Group Byte="0">Gobo</Group>
+  <Capability Min="0" Max="9">Ouvert</Capability>
+  <Capability Min="10" Max="19">Gobo 1</Capability>
+  <Capability Min="20" Max="29">Gobo 2</Capability>
+  <Capability Min="30" Max="39">Gobo 3</Capability>
+  <Capability Min="40" Max="49">Gobo 4</Capability>
+  <Capability Min="50" Max="59">Gobo 5</Capability>
+  <Capability Min="60" Max="127">Gobos secoués</Capability>
+  <Capability Min="128" Max="255">Défilement</Capability>
+ </Channel>
+ <Channel Name="Rotation gobo">
+  <Group Byte="0">Gobo</Group>
+  <Capability Min="0" Max="127">Index</Capability>
+  <Capability Min="128" Max="255">Rotation lent → rapide</Capability>
+ </Channel>
+ <Channel Name="Prisme">
+  <Group Byte="0">Prism</Group>
+  <Capability Min="0" Max="127">Sans prisme</Capability>
+  <Capability Min="128" Max="255">Prisme 3 facettes</Capability>
+ </Channel>
+ <Mode Name="11 canaux">
+  <Physical>
+   <Focus Type="Head" PanMax="540" TiltMax="270"/>
+  </Physical>
+  <Channel Number="0">Pan</Channel>
+  <Channel Number="1">Pan fin</Channel>
+  <Channel Number="2">Tilt</Channel>
+  <Channel Number="3">Tilt fin</Channel>
+  <Channel Number="4">Vitesse Pan/Tilt</Channel>
+  <Channel Number="5">Dimmer</Channel>
+  <Channel Number="6">Shutter</Channel>
+  <Channel Number="7">Roue de couleurs</Channel>
+  <Channel Number="8">Gobo</Channel>
+  <Channel Number="9">Rotation gobo</Channel>
+  <Channel Number="10">Prisme</Channel>
+ </Mode>
+ <Mode Name="9 canaux">
+  <Physical>
+   <Focus Type="Head" PanMax="540" TiltMax="270"/>
+  </Physical>
+  <Channel Number="0">Pan</Channel>
+  <Channel Number="1">Tilt</Channel>
+  <Channel Number="2">Vitesse Pan/Tilt</Channel>
+  <Channel Number="3">Dimmer</Channel>
+  <Channel Number="4">Shutter</Channel>
+  <Channel Number="5">Roue de couleurs</Channel>
+  <Channel Number="6">Gobo</Channel>
+  <Channel Number="7">Rotation gobo</Channel>
+  <Channel Number="8">Prisme</Channel>
+ </Mode>
+</FixtureDefinition>

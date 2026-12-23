@@ -1,0 +1,84 @@
+/* Styles globaux : thème sombre (lisible en régie) défini par variables CSS,
+   réutilisées par tous les composants ; chaque composant garde ses styles locaux. */
+:root {
+  --bg: #111317;
+  --panel: #1a1d23;
+  --line: #2a2e37;
+  --track: #22262e;
+  --text: #e8eaee;
+  --muted: #8a909c;
+  --accent: #f5a623;
+  --master: #e5484d; /* rouge : master, blackout, actions critiques */
+  --ok: #30a46c;
+  --warn: #e5484d;
+  --mono: ui-monospace, 'Cascadia Mono', 'DejaVu Sans Mono', monospace;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.4 system-ui, 'Segoe UI', Roboto, sans-serif;
+  overscroll-behavior: none;
+}
+
+#app {
+  display: flex;
+  flex-direction: column;
+}
+
+button {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 7px 12px;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation; /* pas de délai double-tap sur tactile */
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--muted);
+}
+
+button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+input,
+select {
+  background: var(--track);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 13px;
+  min-width: 0;
+}
+
+input:focus,
+select:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+/* Bouton « danger » enclenché (ex. Blackout actif). */
+button.danger.on {
+  background: var(--master);
+  border-color: var(--master);
+  color: #fff;
+}

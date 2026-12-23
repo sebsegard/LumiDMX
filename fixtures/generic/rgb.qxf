@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE FixtureDefinition>
+<FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition">
+ <Creator>
+  <Name>LumiDMX</Name>
+  <Version>0.1</Version>
+  <Author>LumiDMX</Author>
+ </Creator>
+ <Manufacturer>Generic</Manufacturer>
+ <Model>RGB</Model>
+ <Type>Color Changer</Type>
+ <Channel Name="Rouge" Preset="IntensityRed"/>
+ <Channel Name="Vert" Preset="IntensityGreen"/>
+ <Channel Name="Bleu" Preset="IntensityBlue"/>
+ <Mode Name="3 canaux">
+  <Channel Number="0">Rouge</Channel>
+  <Channel Number="1">Vert</Channel>
+  <Channel Number="2">Bleu</Channel>
+ </Mode>
+</FixtureDefinition>
