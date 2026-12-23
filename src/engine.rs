@@ -121,6 +121,10 @@ pub enum Event {
     Setlist { setlist: Setlist },
     /// Lecture de la timeline (à chaque changement, et ~10 fois par seconde pendant la lecture).
     Transport(Transport),
+    /// Mode spectacle : assistants IA (MCP) en lecture seule.
+    AiLock { on: bool },
+    /// Scène (ou chaser) jouée par le bouton Reset.
+    StartTarget { target: Option<Target> },
     /// Message reçu (moniteur MIDI).
     MidiIn(MidiMsg),
     /// Envoyé seulement au client dont la commande a échoué.
@@ -318,6 +322,13 @@ pub enum Command {
     /// Morceau suivant / précédent de l'enchaînement, lancé aussitôt.
     SetlistNext,
     SetlistPrev,
+    /// Mode spectacle : interdit toute modification par les assistants IA (MCP).
+    AiLock { on: bool },
+    /// Reset : arrête tout (playbacks, programmer, effets live, boutons rapides, timeline et
+    /// enchaînement, faders bruts, masters de groupe, blackout) puis joue la scène de départ.
+    Reset,
+    /// Scène (ou chaser) jouée par le Reset (None : noir).
+    StartTarget { target: Option<Target> },
 }
 
 /// État de lecture de la timeline, pour l'interface.
@@ -461,6 +472,16 @@ struct State {
     /// Nom du projet ouvert (None = sans titre) et modifications non enregistrées.
     project: Option<String>,
     dirty: bool,
+    /// Mode spectacle : les assistants IA (MCP) ne peuvent plus rien modifier. Réglé dans
+    /// l'interface uniquement ; propre au PC (data/mcp.json), pas au projet.
+    ai_lock: bool,
+}
+
+/// Réglages des assistants IA propres au PC (data/mcp.json).
+#[derive(Default, Serialize, Deserialize)]
+struct McpFile {
+    #[serde(default)]
+    locked: bool,
 }
 
 /// Le moteur : point d'entrée partagé (`Arc<Engine>`) entre le serveur web, la boucle de sortie
@@ -760,6 +781,7 @@ fn structure_events(st: &State) -> Vec<Event> {
         Event::KeyMaps { keys: st.show.midi.keys.clone() },
         Event::Timelines { timelines: st.show.timelines.clone() },
         Event::Setlist { setlist: st.show.setlist.clone() },
+        Event::StartTarget { target: st.show.start_target },
     ]
 }
 
@@ -806,7 +828,7 @@ fn color_targets(r: &Resolved, r8: u8, g8: u8, b8: u8) -> Vec<(usize, u8)> {
 }
 
 /// Comme `color_targets`, limité aux canaux `only` (positions) : une tête d'une barre LED.
-fn color_targets_in(r: &Resolved, only: Option<&[usize]>, r8: u8, g8: u8, b8: u8) -> Vec<(usize, u8)> {
+pub(crate) fn color_targets_in(r: &Resolved, only: Option<&[usize]>, r8: u8, g8: u8, b8: u8) -> Vec<(usize, u8)> {
     use Attr::*;
     let inside = |pos: usize| only.is_none_or(|o| o.contains(&pos));
     let has = |a: Attr| r.channels.iter().enumerate().any(|(p, c)| c.attr == a && !c.fine && inside(p));
@@ -1436,6 +1458,7 @@ impl Engine {
             levels_at: Instant::now(),
             project,
             dirty,
+            ai_lock: fs::read(data_dir.join("mcp.json")).ok().and_then(|b| serde_json::from_slice::<McpFile>(&b).ok()).unwrap_or_default().locked,
         };
         rebuild(&mut st, &library);
         // File de diffusion large : un client lent perd des événements (Lagged) sans bloquer les autres.
@@ -1489,7 +1512,73 @@ impl Engine {
         ];
         v.extend(structure_events(&s));
         v.push(Event::Transport(self.transport_of(&s)));
+        v.push(Event::AiLock { on: s.ai_lock });
         v
+    }
+
+    // ---- Couche IA (crate::ai) ----------------------------------------------------------
+
+    /// Lecture du projet et des fixtures résolues (canaux, capacités), sous verrou.
+    pub fn read_show<R>(&self, f: impl FnOnce(&Show, &[Resolved]) -> R) -> R {
+        let s = self.state.lock().unwrap();
+        f(&s.show, &s.resolved)
+    }
+
+    /// Mode spectacle (assistants IA en lecture seule).
+    pub fn ai_locked(&self) -> bool {
+        self.state.lock().unwrap().ai_lock
+    }
+
+    /// Niveaux de sortie avant grand master et blackout (derniers publiés, ~10 Hz).
+    pub fn levels_pre(&self) -> Vec<u8> {
+        self.state.lock().unwrap().levels_pre.clone()
+    }
+
+    /// Modification du projet par la couche IA, atomique : `f` travaille sur une copie du show ;
+    /// en cas de succès et hors essai (`dry`), la copie remplace le show (patch recalculé, projet
+    /// modifié, sauvegarde automatique, diffusion à toutes les interfaces). Renvoie le résultat de
+    /// `f` et le show d'avant (point de retour pour `undo`). Refusé en mode spectacle.
+    pub fn edit_show<R>(&self, dry: bool, f: impl FnOnce(&mut Show, &[Resolved], &Library) -> Result<R, String>) -> Result<(R, Show), String> {
+        let lib = self.library.read().unwrap();
+        let mut guard = self.state.lock().unwrap();
+        let s = &mut *guard;
+        if s.ai_lock && !dry {
+            return Err("mode spectacle actif : les modifications par l'IA sont désactivées (à lever par l'utilisateur dans l'onglet Projet)".into());
+        }
+        let mut show = s.show.clone();
+        let r = f(&mut show, &s.resolved, &lib)?;
+        show.normalize();
+        if dry {
+            return Ok((r, s.show.clone()));
+        }
+        let before = std::mem::replace(&mut s.show, show);
+        s.dirty = true;
+        rebuild(s, &lib);
+        let groups = &s.show.groups;
+        s.group_masters.retain(|id, _| groups.iter().any(|g| g.id == *id));
+        if s.tl.current.is_some_and(|id| !s.show.timelines.iter().any(|t| t.id == id)) {
+            s.tl.current = None;
+            s.tl.active = false;
+            s.tl.recording = false;
+            s.tl.set_pos = None;
+            s.tl.next_at = None;
+            self.audio.pause();
+        }
+        self.autosave(s);
+        let mut evs = structure_events(s);
+        evs.push(Event::GroupMasters { levels: s.group_masters.clone() });
+        evs.push(project_event(s));
+        let wanted = s.tl.current.and_then(|id| s.show.timelines.iter().find(|t| t.id == id)).and_then(|t| t.audio.clone()).map(|a| self.audio_dir().join(a));
+        drop(guard);
+        drop(lib);
+        for e in evs {
+            self.emit(e);
+        }
+        if self.audio.file() != wanted {
+            self.audio.load(wanted);
+        }
+        self.send_transport(true);
+        Ok((r, before))
     }
 
     /// Sauvegarde automatique de secours (état courant, nom du projet, drapeau « modifié »).
@@ -2016,6 +2105,68 @@ impl Engine {
             Command::TimelineUpdate { id, patch } => {
                 timeline_mut(s, id)?.apply(patch)?;
                 self.timelines_changed(s, &mut evs);
+            }
+            Command::Reset => {
+                // Tout ce qui joue en live (comme au lancement d'une timeline)…
+                evs.extend(release_live(s));
+                // … plus la timeline et l'enchaînement, la sélection, les faders bruts, les masters.
+                self.audio.pause();
+                self.audio.seek(0.0);
+                s.tl.active = false;
+                s.tl.recording = false;
+                s.tl.set_pos = None;
+                s.tl.next_at = None;
+                s.selection.clear();
+                evs.push(Event::Selection { ids: vec![] });
+                if s.raw.iter().any(|v| *v != 0) {
+                    s.raw = [0; CHANNELS];
+                    evs.push(Event::Channels { start: 0, values: vec![0; s.show.universes.0 as usize * UNIVERSE] });
+                }
+                s.group_masters.clear();
+                evs.push(Event::GroupMasters { levels: BTreeMap::new() });
+                s.zone_preview = None;
+                s.master = 255;
+                s.blackout = false;
+                evs.push(Event::Master { v: 255 });
+                evs.push(Event::Blackout { on: false });
+                // Scène de départ : jouée par son playback (placé au premier emplacement libre s'il
+                // n'est sur aucun, comme un GO MIDI), donc avec son fondu d'entrée.
+                if let Some(t) = s.show.start_target {
+                    let per = s.show.live.rows as usize * s.show.live.cols as usize;
+                    let slot = match s.show.playbacks.iter().find(|p| p.target == t) {
+                        Some(p) => p.slot,
+                        None => {
+                            let free = (0..per * 8).find(|i| !s.show.playbacks.iter().any(|p| p.slot == *i)).unwrap_or(0);
+                            s.show.playback_assign(free, Some(t), None, None, None)?;
+                            save = true;
+                            free
+                        }
+                    };
+                    if let Some(p) = s.show.playbacks.iter().find(|p| p.slot == slot) {
+                        s.pb.toggle(p, Instant::now());
+                    }
+                }
+                evs.push(Event::PlaybackState { list: s.pb.states() });
+            }
+            Command::StartTarget { target } => {
+                let ok = match target {
+                    Some(Target::Scene(id)) => s.show.scenes.iter().any(|x| x.id == id),
+                    Some(Target::Chaser(id)) => s.show.chasers.iter().any(|x| x.id == id),
+                    None => true,
+                };
+                if !ok {
+                    return Err("scène ou chaser introuvable".into());
+                }
+                s.show.start_target = target;
+                save = true;
+            }
+            Command::AiLock { on } => {
+                s.ai_lock = on;
+                let body = serde_json::to_vec_pretty(&McpFile { locked: on }).unwrap_or_default();
+                if let Err(e) = fs::write(self.data_dir.join("mcp.json"), body) {
+                    tracing::error!("data/mcp.json : {e}");
+                }
+                evs.push(Event::AiLock { on });
             }
             Command::SetlistSave { setlist } => {
                 let ids: Vec<u32> = s.show.timelines.iter().map(|t| t.id).collect();
@@ -2892,6 +3043,7 @@ fn action_commands(s: &mut State, action: &MidiAction, value: u8, press: bool, e
         MidiAction::ReleaseAll if press => cmds.push(Command::PlaybackReleaseAll),
         MidiAction::TimelinePlay if press => cmds.push(Command::TlToggle),
         MidiAction::TimelineStop if press => cmds.push(Command::TlStop),
+        MidiAction::Reset if press => cmds.push(Command::Reset),
         MidiAction::SetlistNext if press => cmds.push(Command::SetlistNext),
         MidiAction::TargetGo { target } if press => {
             let (sl, new) = target_slot(*target);
@@ -3296,6 +3448,62 @@ mod tests {
         add(&e, "generic/moving-head-spot", "11 canaux", 10);
         let ids: Vec<u32> = e.state.lock().unwrap().show.fixtures.iter().map(|f| f.id).collect();
         (e, ids[0], ids[1])
+    }
+
+    /// Reset : tout s'arrête, puis la scène de départ joue par son playback.
+    #[test]
+    fn reset_to_start_scene() {
+        let (e, par, spot) = rig();
+        let frame = |e: &Engine| {
+            let mut out = [0u8; CHANNELS];
+            e.render(&mut out);
+            out
+        };
+        // Scène de départ : PAR en bleu.
+        e.apply(Command::Select { ids: vec![par] }).unwrap();
+        e.apply(Command::ProgAttr { attr: Attr::Dimmer, v: 1.0 }).unwrap();
+        e.apply(Command::ProgColor { r: 0, g: 0, b: 255, heads: None }).unwrap();
+        e.apply(Command::SceneRecord { id: None, name: Some("Départ".into()), folder: None, with_fx: false }).unwrap();
+        let sid = e.state.lock().unwrap().show.scenes[0].id;
+        assert!(e.apply(Command::StartTarget { target: Some(Target::Scene(9999)) }).is_err());
+        e.apply(Command::StartTarget { target: Some(Target::Scene(sid)) }).unwrap();
+
+        // Tout un état live : programmer, effet, bouton rapide, fader brut, master, blackout.
+        e.apply(Command::Select { ids: vec![spot] }).unwrap();
+        e.apply(Command::ProgAttr { attr: Attr::Dimmer, v: 1.0 }).unwrap();
+        start_on(&e, FxShape::Circle, Some(vec![spot]));
+        e.apply(Command::Quick { kind: QuickKind::Strobe, on: Some(true) }).unwrap();
+        e.apply(Command::Set { ch: 500, v: 200 }).unwrap();
+        e.apply(Command::GroupSave { id: None, name: "G".into(), fixtures: vec![par] }).unwrap();
+        let g = e.state.lock().unwrap().show.groups[0].id;
+        e.apply(Command::GroupMaster { group: g, v: 10 }).unwrap();
+        e.apply(Command::Master { v: 50 }).unwrap();
+        e.apply(Command::Blackout { on: true }).unwrap();
+
+        e.apply(Command::Reset).unwrap();
+        {
+            let s = e.state.lock().unwrap();
+            assert!(s.programmer.is_empty() && s.selection.is_empty() && s.quick_on.is_empty());
+            assert!(s.fx.effects.iter().all(|x| !x.on), "effets éteints");
+            assert_eq!((s.raw[500], s.master, s.blackout), (0, 255, false));
+            assert!(s.group_masters.is_empty() && !s.tl.active);
+            // Scène placée sur un playback (premier emplacement libre) et allumée.
+            assert_eq!(s.show.playbacks[0].target, Target::Scene(sid));
+        }
+        let out = frame(&e);
+        assert_eq!((out[0], out[3]), (255, 255)); // PAR : dimmer et bleu
+        let spot_dim = e.state.lock().unwrap().resolved.iter().find(|r| r.id == spot).unwrap().channels.iter().find(|c| c.attr == Attr::Dimmer).unwrap().addr;
+        assert_eq!(out[spot_dim], 0); // la lyre du programmer est relâchée
+
+        // Deuxième Reset : même playback, toujours allumé (pas de bascule à l'arrêt).
+        e.apply(Command::Reset).unwrap();
+        assert_eq!(e.state.lock().unwrap().show.playbacks.len(), 1);
+        assert_eq!(frame(&e)[3], 255);
+        // Scène supprimée : plus de scène de départ, Reset laisse au noir.
+        e.apply(Command::SceneDelete { id: sid }).unwrap();
+        assert_eq!(e.state.lock().unwrap().show.start_target, None);
+        e.apply(Command::Reset).unwrap();
+        assert_eq!(frame(&e)[3], 0);
     }
 
     /// Boutons rapides (Blinder, Strobe, Magic) et leurs réglages.

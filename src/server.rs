@@ -83,6 +83,8 @@ pub fn router(engine: Arc<Engine>, net: NetInfo) -> Router {
         // Musiques des timelines (jusqu'à 200 Mo).
         .route("/api/audio/upload", post(audio_upload).layer(axum::extract::DefaultBodyLimit::max(200 * 1024 * 1024)))
         .route("/audio/{name}", get(audio_file))
+        // Serveur MCP pour les assistants IA (connexions locales uniquement, voir mcp.rs).
+        .route("/mcp", post(crate::mcp::http).get(|| async { StatusCode::METHOD_NOT_ALLOWED }))
         .fallback(static_handler)
         .with_state(engine)
 }

@@ -30,6 +30,7 @@
     { type: 'master', label: 'Grand master', group: 'Général' },
     { type: 'blackout', label: 'Blackout (bascule)', group: 'Général' },
     { type: 'tap', label: 'TAP tempo', group: 'Général' },
+    { type: 'reset', label: 'Reset (tout arrêter, scène de départ)', group: 'Général' },
     { type: 'quickStrobe', label: 'Bouton Strobe', group: 'Boutons rapides' },
     { type: 'quickMagic', label: 'Bouton Magic', group: 'Boutons rapides' },
     { type: 'quickBlinder', label: 'Bouton Blinder', group: 'Boutons rapides' },

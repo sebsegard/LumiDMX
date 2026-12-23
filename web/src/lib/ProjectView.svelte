@@ -3,7 +3,7 @@
   // Lit dmx.project (nom, modifié) et dmx.projects (liste) ; les actions passent par
   // project.ts (commandes projectSave / projectNew / projectOpen / projectDelete).
   // Export et import passent par HTTP (/api/project/export, /api/project/import).
-  import { dmx } from './dmx.svelte';
+  import { dmx, cmd } from './dmx.svelte';
   import { saveProject, newProject, openProject, deleteProject, importProject } from './project';
 
   let fileInput: HTMLInputElement;
@@ -39,6 +39,61 @@
     <p class="hint">
       Tout est sauvegardé automatiquement en secours : au redémarrage, vous retrouvez l'état exact, même sans avoir
       enregistré. « Exporter » télécharge le projet pour le copier sur une autre machine.
+    </p>
+  </section>
+
+  <section class="current">
+    <div class="ai">
+      <div class="title">
+        <span class="label">Bouton Reset (bandeau)</span>
+        <h3>Scène de départ</h3>
+      </div>
+      <select
+        value={dmx.startTarget ? `${dmx.startTarget.kind}:${dmx.startTarget.id}` : ''}
+        onchange={(e) => {
+          const [kind, id] = e.currentTarget.value.split(':');
+          cmd({ t: 'startTarget', target: kind ? { kind, id: +id } : null });
+        }}
+      >
+        <option value="">Aucune (noir)</option>
+        {#if dmx.scenes.length}
+          <optgroup label="Scènes">
+            {#each dmx.scenes as s (s.id)}
+              <option value={`scene:${s.id}`}>{s.folder ? `${s.folder} / ` : ''}{s.name}</option>
+            {/each}
+          </optgroup>
+        {/if}
+        {#if dmx.chasers.length}
+          <optgroup label="Chasers">
+            {#each dmx.chasers as c (c.id)}
+              <option value={`chaser:${c.id}`}>{c.folder ? `${c.folder} / ` : ''}{c.name}</option>
+            {/each}
+          </optgroup>
+        {/if}
+      </select>
+    </div>
+    <p class="hint">
+      Reset arrête tout : playbacks, programmer, effets (éteints, pas supprimés), boutons rapides, timeline et
+      enchaînement, faders de la vue Canaux, masters de groupe, blackout ; le grand master revient à 100 %. Puis il
+      lance cette scène par son playback (avec son fondu d'entrée). Deux appuis pour confirmer. Aussi disponible en
+      action MIDI et clavier.
+    </p>
+  </section>
+
+  <section class="current">
+    <div class="ai">
+      <div class="title">
+        <span class="label">Assistants IA (MCP)</span>
+        <h3>Mode spectacle {#if dmx.aiLock}<span class="lock">● actif</span>{/if}</h3>
+      </div>
+      <button class={[{ primary: dmx.aiLock }]} onclick={() => cmd({ t: 'aiLock', on: !dmx.aiLock })}>
+        {dmx.aiLock ? 'Désactiver' : 'Activer'}
+      </button>
+    </div>
+    <p class="hint">
+      Actif : un assistant IA connecté (Claude, ChatGPT, Gemini, Copilot…) peut seulement lire le projet ; il ne peut
+      ni le modifier, ni prévisualiser, ni lancer la lecture. À activer avant un spectacle. Voir docs/MCP.md pour
+      connecter un assistant.
     </p>
   </section>
 
@@ -184,5 +239,24 @@
   }
   .del {
     padding: 6px 9px;
+  }
+  .ai {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .ai select {
+    max-width: 50%;
+  }
+  .ai h3 {
+    margin: 2px 0 0;
+    font-size: 16px;
+  }
+  .lock {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--accent);
+    margin-left: 6px;
   }
 </style>

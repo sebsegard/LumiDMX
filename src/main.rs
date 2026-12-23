@@ -8,11 +8,16 @@
 //! L'interface (navigateur, téléphone) ne calcule rien : elle envoie des commandes au moteur
 //! et affiche les événements qu'il diffuse.
 
+// La liste des outils MCP (`mcp::tools`, un seul `json!`) dépasse la profondeur par défaut.
+#![recursion_limit = "512"]
+
+mod ai;
 mod audio;
 mod dmx;
 mod engine;
 mod fixture;
 mod fx;
+mod mcp;
 mod midi;
 mod midimap;
 mod playback;
@@ -57,6 +62,10 @@ struct Args {
     /// tourne déjà, ouvre simplement son interface.
     #[arg(long)]
     open: bool,
+    /// Serveur MCP sur stdio pour les assistants IA (Claude Desktop…) : relaie vers le moteur qui
+    /// tourne sur `--port`, et le démarre au besoin. Voir docs/MCP.md.
+    #[arg(long)]
+    mcp: bool,
 }
 
 /// Dossier des données par défaut.
@@ -106,15 +115,17 @@ fn open_browser(url: &str) {
 /// sur des threads système dédiés pour ne jamais dépendre de la charge du serveur.
 #[tokio::main]
 async fn main() {
-    // Journal : niveau réglable par la variable RUST_LOG (par défaut « lumidmx=info »).
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "lumidmx=info".into()),
-        )
-        .init();
-
     let args = Args::parse();
+    // Journal : niveau réglable par la variable RUST_LOG (par défaut « lumidmx=info »). En mode
+    // MCP stdio, la sortie standard est réservée au protocole : le journal va sur stderr.
+    let filter = || tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "lumidmx=info".into());
+    if args.mcp {
+        tracing_subscriber::fmt().with_env_filter(filter()).with_writer(std::io::stderr).init();
+        mcp::stdio_bridge(args.port, args.data.clone());
+        return;
+    }
+    tracing_subscriber::fmt().with_env_filter(filter()).init();
+
     if args.list {
         dmx::print_devices();
         return;
@@ -173,7 +184,7 @@ async fn main() {
                     let app = server::router(engine.clone(), net);
                     // Serveur HTTPS en tâche de fond ; le serveur HTTP ci-dessous tient le programme en vie.
                     tokio::spawn(async move {
-                        if let Err(e) = axum_server::bind_rustls(https_addr, cfg).serve(app.into_make_service()).await {
+                        if let Err(e) = axum_server::bind_rustls(https_addr, cfg).serve(app.into_make_service_with_connect_info::<SocketAddr>()).await {
                             tracing::error!("HTTPS indisponible sur {https_addr} : {e}");
                         }
                     });
@@ -196,7 +207,8 @@ async fn main() {
     println!("Fermer cette fenêtre (ou Ctrl+C) arrête LumiDMX.");
     // Serveur HTTP principal, jusqu'à Ctrl+C (les threads DMX et MIDI s'arrêtent avec le processus).
     let net = server::NetInfo::new(&ips, args.port, https_port, ca_der);
-    axum::serve(listener, server::router(engine, net))
+    // Adresse du client fournie aux routes (le serveur MCP n'accepte que les connexions locales).
+    axum::serve(listener, server::router(engine, net).into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })

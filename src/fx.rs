@@ -75,7 +75,7 @@ impl FxShape {
     }
 
     /// Réglages de départ d'une forme (cycle en temps, amplitude, décalage entre fixtures).
-    fn defaults(self) -> FxParams {
+    pub(crate) fn defaults(self) -> FxParams {
         use FxShape::*;
         let (beats, size, spread) = match self {
             Circle | Eight | Wave | Square => (8.0, 0.25, 0.0),
@@ -150,7 +150,7 @@ fn yes() -> bool {
 
 impl FxParams {
     /// Ramène les réglages dans leurs bornes (valeurs venant de l'interface ou d'un fichier).
-    fn sanitize(&mut self) {
+    pub(crate) fn sanitize(&mut self) {
         self.beats = self.beats.clamp(0.125, 64.0);
         self.size = self.size.clamp(0.0, 1.0);
         self.spread = self.spread.clamp(0.0, 1.0);

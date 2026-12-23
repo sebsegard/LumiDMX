@@ -273,6 +273,20 @@ pub struct Show {
     /// Enchaînement des timelines (setlist).
     #[serde(default)]
     pub setlist: crate::timeline::Setlist,
+    /// Positions nommées (« public », « plafond »…), réglées pour cette salle et cet accrochage.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub positions: Vec<NamedPosition>,
+    /// Scène (ou chaser) jouée par le bouton Reset, une fois tout arrêté (None : noir).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_target: Option<Target>,
+}
+
+/// Position nommée : pan / tilt de chaque fixture concernée, en fractions 0..1 de sa zone de
+/// sécurité (None = axe non fixé par la position).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct NamedPosition {
+    pub name: String,
+    pub fixtures: BTreeMap<u32, [Option<f32>; 2]>,
 }
 
 /// Bouton rapide du bandeau (à côté du Blackout).
@@ -839,6 +853,10 @@ impl Show {
             s.values.retain(|f, _| !ids.contains(f));
         }
         self.stage.fixtures.retain(|f| !ids.contains(&f.fixture));
+        for p in &mut self.positions {
+            p.fixtures.retain(|f, _| !ids.contains(f));
+        }
+        self.positions.retain(|p| !p.fixtures.is_empty());
     }
 
     /// Zone d'intervention pan / tilt des fixtures (None = course complète).
@@ -923,6 +941,9 @@ impl Show {
     /// Supprime une scène et toutes ses références (pas de chasers, playbacks, clips de timeline).
     pub fn scene_delete(&mut self, id: u32) {
         self.scenes.retain(|s| s.id != id);
+        if self.start_target == Some(Target::Scene(id)) {
+            self.start_target = None;
+        }
         for c in &mut self.chasers {
             c.steps.retain(|s| *s != id);
         }
@@ -979,6 +1000,9 @@ impl Show {
     /// Supprime un chaser et ses références (playbacks, clips de timeline).
     pub fn chaser_delete(&mut self, id: u32) {
         self.chasers.retain(|c| c.id != id);
+        if self.start_target == Some(Target::Chaser(id)) {
+            self.start_target = None;
+        }
         self.playbacks.retain(|p| p.target != Target::Chaser(id));
         for t in &mut self.timelines {
             t.retain_targets(|_| true, |c| c != id);

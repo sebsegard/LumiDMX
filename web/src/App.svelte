@@ -5,7 +5,7 @@
   //  - sinon    : console complète = bandeau + une vue par onglet.
   // Le bandeau porte les commandes globales : nom du projet (clic = enregistrer),
   // état des sorties DMX (ouvre OutputPanel), grand master (live 'master'),
-  // boutons rapides Strobe/Magic/Blinder, Blackout (cmd 'blackout') et QR code téléphone.
+  // boutons rapides Strobe/Magic/Blinder, Reset (ResetButton), Blackout (cmd 'blackout') et QR code téléphone.
   // L'onglet courant est reflété dans l'ancre de l'URL (#live, #fx…) pour survivre au rechargement.
   // connect() ouvre ici l'unique WebSocket partagée par toutes les vues (via dmx.svelte.ts).
   import ProgrammerView from './lib/ProgrammerView.svelte';
@@ -27,6 +27,7 @@
   import PhonePanel from './lib/PhonePanel.svelte';
   import QuickButtons from './lib/QuickButtons.svelte';
   import OutputPanel from './lib/OutputPanel.svelte';
+  import ResetButton from './lib/ResetButton.svelte';
 
   connect();
 
@@ -129,6 +130,7 @@
     <span class="mono">{Math.round((dmx.master / 255) * 100)}%</span>
   </label>
   <QuickButtons />
+  <ResetButton />
   <button class={['danger', { on: dmx.blackout }]} onclick={() => cmd({ t: 'blackout', on: !dmx.blackout })}>
     Blackout
   </button>

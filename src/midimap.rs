@@ -56,6 +56,8 @@ pub enum MidiAction {
     TimelinePlay,
     /// Timeline : arrêt et retour au début.
     TimelineStop,
+    /// Reset : tout arrêter et jouer la scène de départ du projet.
+    Reset,
     /// Enchaînement : morceau suivant (lancé aussitôt).
     SetlistNext,
 }

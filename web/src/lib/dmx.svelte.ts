@@ -80,7 +80,7 @@ export interface FxParams { beats: number; size: number; spread: number; reverse
 /** Action déclenchable par une commande MIDI ou une touche clavier (exécutée par le moteur). */
 export type MidiAction =
   | { type: 'playbackLevel' | 'playbackGo' | 'playbackFlash' | 'playbackNext'; index: number }
-  | { type: 'master' | 'blackout' | 'tap' | 'pageNext' | 'pagePrev' | 'fxAllOff' | 'releaseAll' }
+  | { type: 'master' | 'blackout' | 'tap' | 'pageNext' | 'pagePrev' | 'fxAllOff' | 'releaseAll' | 'reset' }
   | { type: 'fxToggle' | 'fxLevel'; category: FxCategory; slot: number }
   | { type: 'targetGo' | 'targetFlash'; target: Target }
   | { type: 'dmxChannels'; channels: number[] }
@@ -166,6 +166,10 @@ export const dmx = $state({
   programmer: {} as Record<string, (number | null)[]>,
   /** Nombre de définitions de fixtures dans la bibliothèque du moteur. */
   libraryCount: 0,
+  /** Mode spectacle : les assistants IA (MCP) ne peuvent rien modifier. */
+  aiLock: false,
+  /** Scène (ou chaser) jouée par le bouton Reset (null : noir). */
+  startTarget: null as Target | null,
   /** Message d'erreur affiché en toast (effacé après 5 s). */
   error: null as string | null,
 });
@@ -243,6 +247,8 @@ export function connect() {
       case 'universes': dmx.universes = m.count; break;
       case 'timelines': dmx.timelines = m.timelines; break;
       case 'setlist': dmx.setlist = m.setlist; break;
+      case 'aiLock': dmx.aiLock = m.on; break;
+      case 'startTarget': dmx.startTarget = m.target; break;
       // `at` horodate la réception : les vues extrapolent la position de lecture entre deux messages.
       case 'transport': { const { t: _t, ...tr } = m; dmx.transport = { ...tr, at: performance.now() }; break; }
       case 'project': dmx.project = { name: m.name, dirty: m.dirty }; break;

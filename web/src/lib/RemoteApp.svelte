@@ -6,7 +6,7 @@
   // On n'y crée rien (scènes, effets, affectations se font sur le PC) : on joue
   // (`playbackToggle` / `playbackFlash` / `playbackLevel` / `playbackReleaseAll`),
   // on pilote les effets (`fxToggle`, `fxUpdate` niveau, `fxAllOff`, `bpm`, `tap`),
-  // les masters (`master`, `groupMaster`), le `blackout` et les boutons rapides.
+  // les masters (`master`, `groupMaster`), le `blackout`, le Reset (ResetButton) et les boutons rapides.
   // Le Programmer et la vue 3D (RemoteViz, chargée à la demande) sont réutilisés.
   // Téléphone : onglets en bas ; tablette en largeur : deux colonnes. Choix mémorisés
   // dans localStorage (propres à l'appareil).
@@ -14,6 +14,7 @@
   import { PAGES, perPage, targetName } from './shows';
   import { CATEGORIES, SHAPE_LABEL } from './fxshapes';
   import QuickButtons from './QuickButtons.svelte';
+  import ResetButton from './ResetButton.svelte';
   import ProgrammerView from './ProgrammerView.svelte';
 
   type Tab = 'live' | 'prog' | 'fx' | 'masters' | 'viz';
@@ -121,6 +122,7 @@
     <span class="proj">{dmx.project.name ?? 'Sans titre'}</span>
     <span class="spacer"></span>
     {#if !standalone}<button class="icon" onclick={fullscreen} aria-label="Plein écran">⛶</button>{/if}
+    <ResetButton big />
     <button class={['bo', { on: dmx.blackout }]} onclick={() => (cmd({ t: 'blackout', on: !dmx.blackout }), buzz(25))}>Blackout</button>
   </header>
   <div class="quickrow"><QuickButtons big /></div>

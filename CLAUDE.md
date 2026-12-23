@@ -15,6 +15,10 @@ Le moteur détient tout l'état ; l'interface envoie des commandes et affiche le
 - `src/show.rs` (contenu d'un projet), `playback.rs`, `fx.rs`, `timeline.rs`, `audio.rs`,
   `dmx/` (sortie OpenDMX D2XX / série, Art-Net), `midi.rs` + `midimap.rs`, `fixture/` (QLC+ / OFL),
   `server.rs` (HTTP, WebSocket, API), `project.rs`, `stage.rs`, `tls.rs`.
+- `src/ai/` : couche d'actions pour les assistants IA (analyse audio `audio.rs`, description
+  générique du matériel `rig.rs`), et `src/mcp.rs` : serveur MCP (`POST /mcp` local, passerelle
+  stdio `lumidmx --mcp`). Spécification et avancement : `docs/MCP.md`. Rien n'y est propre au parc
+  de l'utilisateur : tout se déduit du patch et des définitions de fixtures.
 - `web/src/lib/dmx.svelte.ts` : WebSocket + état réactif partagé `dmx`, `cmd()`, `live()`.
   Une vue par onglet (`*View.svelte`), `RemoteApp.svelte` (télécommande), `lib/viz/` (Three.js).
 
