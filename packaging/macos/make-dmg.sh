@@ -16,15 +16,17 @@ WORK="$(mktemp -d)"
 APP="$WORK/LumiDMX.app"
 
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$OUT"
-cp "$BIN" "$APP/Contents/MacOS/lumidmx"
-chmod 755 "$APP/Contents/MacOS/lumidmx"
+# Le moteur porte un nom distinct du lanceur : le système de fichiers de macOS ne distingue pas
+# les majuscules, et « lumidmx » était écrasé par le lanceur « LumiDMX » (0.1.1, 0.2.0).
+cp "$BIN" "$APP/Contents/MacOS/lumidmx-engine"
+chmod 755 "$APP/Contents/MacOS/lumidmx-engine"
 
 # Lanceur : exécutable principal du paquet .app.
 cat > "$APP/Contents/MacOS/LumiDMX" <<'EOF'
 #!/bin/bash
 DIR="$(cd "$(dirname "$0")" && pwd)"
 osascript \
-  -e "tell application \"Terminal\" to do script \"clear; '$DIR/lumidmx' --open; exit\"" \
+  -e "tell application \"Terminal\" to do script \"clear; '$DIR/lumidmx-engine' --open; exit\"" \
   -e 'tell application "Terminal" to activate'
 EOF
 chmod 755 "$APP/Contents/MacOS/LumiDMX"
@@ -69,8 +71,8 @@ cp "$ROOT/README.md" "$STAGE/LISEZMOI.md"
 echo "Contenu de l'image :"
 du -sh "$STAGE"/*
 
-# En deux temps (image vide de taille connue, remplie, puis compressée) : `hdiutil create
-# -srcfolder` produisait sur les machines de GitHub une image de 70 Ko, sans le programme.
+# En deux temps (image vide de taille connue, remplie, puis compressée) : taille et contenu
+# maîtrisés, puis vérifiés ci-dessous.
 DMG="$OUT/lumidmx-${VERSION}-macos-universal.dmg"
 RW="$WORK/rw.dmg"
 MNT="$WORK/mnt"
@@ -89,8 +91,9 @@ CHECK="$WORK/check"
 mkdir -p "$CHECK"
 hdiutil attach "$DMG" -nobrowse -noautoopen -readonly -mountpoint "$CHECK"
 ls -la "$CHECK" "$CHECK/LumiDMX.app/Contents/MacOS"
-test -x "$CHECK/LumiDMX.app/Contents/MacOS/lumidmx"
-lipo -info "$CHECK/LumiDMX.app/Contents/MacOS/lumidmx"
+test -x "$CHECK/LumiDMX.app/Contents/MacOS/LumiDMX"
+test -x "$CHECK/LumiDMX.app/Contents/MacOS/lumidmx-engine"
+lipo -info "$CHECK/LumiDMX.app/Contents/MacOS/lumidmx-engine"
 hdiutil detach "$CHECK"
 BYTES=$(stat -f%z "$DMG")
 if [ "$BYTES" -lt 1000000 ]; then

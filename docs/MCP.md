@@ -81,7 +81,7 @@ Fichier de configuration (menu Réglages › Développeur › Modifier la config
 ```
 
 Linux : `"command": "/usr/bin/lumidmx"`. macOS : chemin du binaire dans l'application,
-`/Applications/LumiDMX.app/Contents/MacOS/lumidmx`. Avec un dossier de données particulier
+`/Applications/LumiDMX.app/Contents/MacOS/lumidmx-engine`. Avec un dossier de données particulier
 (version portable, développement) : `"args": ["--mcp", "--data", "D:\\LumiDMX\\data"]`.
 Les autres assistants (Gemini CLI, Copilot dans VS Code, Cursor, LM Studio) se configurent de la
 même façon : une commande, `lumidmx`, et l'argument `--mcp`.
