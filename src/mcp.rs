@@ -26,10 +26,14 @@ const INSTRUCTIONS: &str = "LumiDMX est une console lumière DMX. Répondez à l
 Ne supposez jamais un matériel : chaque utilisateur a son propre patch ; parlez de ses groupes et de ses fixtures par leur nom.\n\
 - Pour un show calé sur une musique : list_audio, puis analyze_audio. Confirmez avec l'utilisateur le tempo, \
 le premier temps et la structure (intro, couplets, refrains…) avant de construire.\n\
+- Avant de composer, lisez get_guide style et get_guide effets (et get_guide fixtures avant d'écrire une définition).\n\
 - Adaptez le style au genre : rock = tableaux plutôt fixes, mouvements lents (8 à 16 temps), flashs sur les accents ; \
 électro = chenillards sur le kick, mouvements sur 2 à 4 temps ; ballade = fondus longs, peu de mouvement.\n\
 - Positions pan / tilt : le sens dépend de l'accrochage (une lyre tête en bas inverse le tilt) ; vérifiez avec \
 l'utilisateur avant de viser le public.\n\
+- Modèle absent de la bibliothèque : avec la notice du fabricant (tableau DMX) fournie par l'utilisateur, \
+écrire la définition et la vérifier par save_fixture_def avec dry_run, la corriger, puis l'enregistrer ; get_fixture_def \
+montre un modèle proche à imiter. Ne rien inventer qui ne soit pas dans la notice.\n\
 - Configurer le matériel : search_fixtures puis patch_fixtures (demander le mode DMX réglé sur les appareils et \
 donner ensuite les adresses à régler), save_group, set_zone pour les têtes mobiles, puis save_position pour les \
 positions utiles (« public »…), vérifiées avec l'utilisateur par preview.\n\
@@ -80,6 +84,10 @@ fn tools() -> Value {
               "required": ["file"]
           },
           "annotations": ro },
+        { "name": "get_guide", "title": "Guide",
+          "description": "Guides de LumiDMX : « style » (composer un show selon le genre, en rôles), « effets » (formes, réglages, valeurs de départ), « fixtures » (écrire une définition à partir d'une notice). Lire le guide utile avant de composer ou de créer une fixture.",
+          "inputSchema": { "type": "object", "properties": { "topic": { "type": "string", "enum": ["style", "effets", "fixtures"] } }, "required": ["topic"] },
+          "annotations": ro.clone() },
         { "name": "get_scene", "title": "Contenu d'une scène",
           "description": "Contenu lisible d'une scène : fixtures regroupées par réglages identiques (dimmer, couleur, cellules, position, gobo, prisme, obturateur…) et effets.",
           "inputSchema": { "type": "object", "properties": { "scene": { "type": ["integer", "string"], "description": "Id ou nom de la scène." } }, "required": ["scene"] },
@@ -178,6 +186,43 @@ fn tools() -> Value {
           "inputSchema": { "type": "object", "properties": {
               "query": { "type": "string" }, "limit": { "type": "integer", "description": "Défaut 20." } }, "required": ["query"] },
           "annotations": ro.clone() },
+        { "name": "get_fixture_def", "title": "Définition d'un modèle",
+          "description": "Définition complète d'un modèle de la bibliothèque (canaux, fonctions, plages nommées, modes, cellules), au format de save_fixture_def : pour vérifier un modèle, ou partir d'un modèle proche pour en créer un autre. Renvoie aussi le rôle et les capacités déduits par mode.",
+          "inputSchema": { "type": "object", "properties": { "model": { "type": "string", "description": "Clé donnée par search_fixtures." } }, "required": ["model"] },
+          "annotations": ro.clone() },
+        { "name": "save_fixture_def", "title": "Créer une définition de fixture",
+          "description": "Crée (ou remplace, avec overwrite) une définition de fixture dans la bibliothèque de l'utilisateur, typiquement à partir de la notice du fabricant (tableau DMX). Toujours faire d'abord un essai (dry_run) : LumiDMX renvoie le rôle et les capacités qu'il en déduit pour chaque mode, et des avertissements (roue de couleurs sans #rrggbb, obturateur sans plage « Ouvert », pan/tilt sans amplitude…). Ne pas inventer : en cas de doute sur la notice, demander à l'utilisateur. Ensuite : patch_fixtures.",
+          "inputSchema": { "type": "object", "properties": {
+              "definition": { "type": "object", "description": "La définition.", "properties": {
+                  "manufacturer": { "type": "string" }, "model": { "type": "string" },
+                  "kind": { "type": "string", "description": "Type QLC+ : Moving Head, Color Changer, LED Bar (Pixels), LED Bar (Beams), Dimmer, Strobe, Scanner, Smoke, Hazer, Laser, Flower, Effect, Other." },
+                  "pan_max": { "type": "number", "description": "Amplitude du pan en degrés (ex. 540)." },
+                  "tilt_max": { "type": "number", "description": "Amplitude du tilt en degrés (ex. 270)." },
+                  "channels": { "type": "array", "description": "Tous les canaux, chacun une fois (noms uniques).", "items": {
+                      "type": "object",
+                      "properties": {
+                          "name": { "type": "string" },
+                          "attr": { "type": "string", "description": "Fonction : dimmer, red, green, blue, white, warmWhite, coldWhite, amber, uv, lime, indigo, cyan, magenta, yellow, pan, tilt, panTiltSpeed, colorWheel, gobo, goboRotation, shutter (obturateur et strobe), prism, zoom, focus, iris, frost, speed, effect (macros, programmes), maintenance (reset), nothing, generic." },
+                          "fine": { "type": "boolean", "description": "Octet de poids faible d'un canal 16 bits (même fonction que le canal principal : « Pan fin »)." },
+                          "default": { "type": "integer", "description": "Valeur au repos 0..255 (ex. obturateur ouvert)." },
+                          "caps": { "type": "array", "description": "Plages nommées (sans chevauchement) : couleurs de la roue avec « color » #rrggbb, gobos, « Ouvert » / « Fermé » / « Strobe lent → rapide » pour l'obturateur, sens de rotation (« horaire », « anti-horaire »), prisme…", "items": {
+                              "type": "object",
+                              "properties": { "min": { "type": "integer" }, "max": { "type": "integer" }, "name": { "type": "string" }, "color": { "type": "string" } },
+                              "required": ["min", "max", "name"] } }
+                      },
+                      "required": ["name", "attr"] } },
+                  "modes": { "type": "array", "description": "Modes DMX : canaux par nom, dans l'ordre des adresses. Absent : un mode avec tous les canaux.", "items": {
+                      "type": "object",
+                      "properties": {
+                          "name": { "type": "string", "description": "Ex. « 16 canaux »." },
+                          "channels": { "type": "array", "items": { "type": "string" } },
+                          "heads": { "type": "array", "description": "Barres à cellules : canaux de chaque cellule (par nom), dans l'ordre.", "items": { "type": "array", "items": { "type": "string" } } }
+                      },
+                      "required": ["name", "channels"] } }
+              }, "required": ["manufacturer", "model", "channels"] },
+              "overwrite": { "type": "boolean", "description": "Remplacer une définition existante (avec l'accord de l'utilisateur)." },
+              "dry_run": dry() }, "required": ["definition"] },
+          "annotations": write(false, true) },
         { "name": "patch_fixtures", "title": "Patcher des fixtures",
           "description": "Ajoute des fixtures au patch, à la première place libre (ou à partir d'une adresse), et les range dans un groupe (créé au besoin). Renvoie les adresses à régler sur les appareils. Demander à l'utilisateur le mode DMX réglé sur ses appareils.",
           "inputSchema": { "type": "object", "properties": {
@@ -306,6 +351,99 @@ fn fx_schema() -> Value {
     })
 }
 
+/// Ressources : guides (Markdown, fixes) et état du projet (JSON, lu à la demande).
+fn resources() -> Value {
+    let mut list: Vec<Value> = crate::ai::GUIDES
+        .iter()
+        .map(|(k, title, _)| json!({ "uri": format!("lumidmx://guide/{k}"), "name": format!("guide-{k}"), "title": title, "mimeType": "text/markdown" }))
+        .collect();
+    list.push(json!({ "uri": "lumidmx://rig", "name": "rig", "title": "Matériel (comme get_rig)", "mimeType": "application/json" }));
+    list.push(json!({ "uri": "lumidmx://show", "name": "show", "title": "Contenu du projet (comme get_show)", "mimeType": "application/json" }));
+    json!(list)
+}
+
+fn read_resource(ai: &Ai, uri: &str) -> Result<Value, String> {
+    let (mime, text) = match uri {
+        "lumidmx://rig" => ("application/json", serde_json::to_string(&ai.rig()).map_err(|e| e.to_string())?),
+        "lumidmx://show" => ("application/json", ai.show().to_string()),
+        u => match u.strip_prefix("lumidmx://guide/") {
+            Some(k) => ("text/markdown", crate::ai::guide(k)?.to_string()),
+            None => return Err(format!("ressource inconnue : {u}")),
+        },
+    };
+    Ok(json!({ "contents": [{ "uri": uri, "mimeType": mime, "text": text }] }))
+}
+
+/// Prompts : demandes toutes prêtes, proposées par le client (menu « / » de certains assistants).
+fn prompts() -> Value {
+    json!([
+        { "name": "creer_show_musique", "title": "Créer un show sur une musique",
+          "description": "Analyse un morceau, valide la structure avec vous, puis crée les scènes et la timeline.",
+          "arguments": [ { "name": "audio", "description": "Fichier audio du projet (voir list_audio)", "required": true },
+                         { "name": "style", "description": "Genre ou ambiance (rock, électro, ballade…)", "required": false } ] },
+        { "name": "configurer_materiel", "title": "Configurer mon matériel",
+          "description": "Patche vos appareils, crée les groupes, règle les zones et les positions utiles.", "arguments": [] },
+        { "name": "retoucher_scene", "title": "Retoucher une scène",
+          "description": "Modifie une scène existante selon votre demande.",
+          "arguments": [ { "name": "scene", "description": "Nom de la scène", "required": true },
+                         { "name": "demande", "description": "Ce qu'il faut changer", "required": true } ] },
+        { "name": "creer_fixture", "title": "Ajouter un modèle de fixture",
+          "description": "Écrit la définition d'un appareil absent de la bibliothèque, à partir de sa notice.",
+          "arguments": [ { "name": "modele", "description": "Fabricant et modèle", "required": true } ] }
+    ])
+}
+
+fn get_prompt(name: &str, args: &Value) -> Result<Value, String> {
+    let arg = |k: &str| args.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+    let need = |k: &str| arg(k).ok_or(format!("argument « {k} » manquant"));
+    let (desc, text) = match name {
+        "creer_show_musique" => {
+            let audio = need("audio")?;
+            let style = arg("style").map(|s| format!(" dans un style {s}")).unwrap_or_default();
+            ("Créer un show sur une musique", format!(
+                "Crée un show lumière LumiDMX sur « {audio} »{style}.\n\
+                 1. get_rig et get_show pour connaître mon matériel et mon projet ; get_guide style et get_guide effets.\n\
+                 2. analyze_audio, puis présente-moi le tempo, le premier temps et la structure proposée (sections avec leurs mesures) \
+                 et attends ma validation avant de construire.\n\
+                 3. Propose une palette et une idée par section, en parlant de mes groupes par leur nom.\n\
+                 4. save_timeline, puis les scènes (save_scene, dossier « TimeLine/<titre> ») et les clips (set_clips en mesures), \
+                 en essayant d'abord avec dry_run.\n\
+                 5. Vérifie avec get_timeline et preview à quelques moments clés, puis résume ce qui a été créé."
+            ))
+        }
+        "configurer_materiel" => ("Configurer mon matériel", "Aide-moi à configurer mon matériel dans LumiDMX.\n\
+             1. get_rig pour voir ce qui est déjà patché.\n\
+             2. Demande-moi la liste de mes appareils (marque, modèle, nombre, mode DMX réglé dessus) ; search_fixtures pour chacun. \
+             Pour un modèle absent, get_guide fixtures et aide-moi à écrire sa définition à partir de la notice.\n\
+             3. patch_fixtures (dry_run d'abord), puis donne-moi les adresses à régler sur chaque appareil.\n\
+             4. save_group par type d'appareil et par emplacement, avec mon accord sur les noms.\n\
+             5. Pour les têtes mobiles : demande comment elles sont accrochées, set_zone pour limiter la course, puis save_position \
+             pour les positions utiles (public, scène, plafond…), vérifiées une par une avec preview."
+            .to_string()),
+        "retoucher_scene" => {
+            let scene = need("scene")?;
+            let demande = need("demande")?;
+            ("Retoucher une scène", format!(
+                "Retouche la scène « {scene} » : {demande}.\n\
+                 get_scene pour voir son contenu, get_rig si besoin, puis save_scene avec le même nom et le même dossier \
+                 (dry_run d'abord pour me montrer le résultat), et preview pour vérifier."
+            ))
+        }
+        "creer_fixture" => {
+            let modele = need("modele")?;
+            ("Ajouter un modèle de fixture", format!(
+                "Ajoute le modèle « {modele} » à la bibliothèque de LumiDMX.\n\
+                 1. search_fixtures pour vérifier qu'il n'existe pas déjà (ou un modèle proche, à lire avec get_fixture_def).\n\
+                 2. get_guide fixtures, puis demande-moi la notice (tableau des canaux DMX) et le mode réglé sur l'appareil.\n\
+                 3. Écris la définition sans rien inventer, essaie-la avec save_fixture_def et dry_run, corrige les avertissements, \
+                 puis enregistre-la et propose de la patcher."
+            ))
+        }
+        n => return Err(format!("prompt inconnu : {n}")),
+    };
+    Ok(json!({ "description": desc, "messages": [{ "role": "user", "content": { "type": "text", "text": text } }] }))
+}
+
 /// Résultat d'outil : texte JSON compact, ou erreur lisible par l'IA (isError).
 fn tool_result(r: Result<Value, String>) -> Value {
     match r {
@@ -336,14 +474,17 @@ async fn call_tool(ai: Arc<Ai>, name: &str, args: Value) -> Result<Value, String
             let r = tokio::task::spawn_blocking(move || ai.analyze_audio(&file, opt)).await.map_err(|e| e.to_string())??;
             serde_json::to_value(r).map_err(|e| e.to_string())
         }
+        "get_guide" => crate::ai::guide(args.get("topic").and_then(Value::as_str).unwrap_or("")).map(|t| json!({ "guide": t })),
         "get_scene" => ai.get_scene(&args),
         "get_timeline" => ai.get_timeline(&args),
         // Outils qui modifient ou attendent la sortie : hors du runtime async (verrou, analyse, attente).
         "search_fixtures" => ai.search_fixtures(&args),
+        "get_fixture_def" => ai.get_fixture_def(&args),
         "save_scene" | "save_timeline" | "set_clips" | "set_setlist" | "delete_items" | "undo" | "preview" | "transport" | "patch_fixtures" | "save_group" | "set_zone"
-        | "save_position" => {
+        | "save_position" | "save_fixture_def" => {
             let name = name.to_string();
             tokio::task::spawn_blocking(move || match name.as_str() {
+                "save_fixture_def" => ai.save_fixture_def(&args),
                 "patch_fixtures" => ai.patch_fixtures(&args),
                 "save_group" => ai.save_group(&args),
                 "set_zone" => ai.set_zone(&args),
@@ -382,7 +523,7 @@ pub async fn handle(engine: &Arc<Engine>, msg: Value) -> Option<Value> {
             let version = VERSIONS.iter().find(|v| **v == asked).copied().unwrap_or(VERSIONS[0]);
             json!({
                 "protocolVersion": version,
-                "capabilities": { "tools": { "listChanged": false } },
+                "capabilities": { "tools": { "listChanged": false }, "resources": { "listChanged": false }, "prompts": { "listChanged": false } },
                 "serverInfo": { "name": "lumidmx", "title": "LumiDMX", "version": env!("CARGO_PKG_VERSION") },
                 "instructions": INSTRUCTIONS,
             })
@@ -394,8 +535,23 @@ pub async fn handle(engine: &Arc<Engine>, msg: Value) -> Option<Value> {
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
             tool_result(call_tool(ai(engine), &name, args).await)
         }
-        "resources/list" => json!({ "resources": [] }),
-        "prompts/list" => json!({ "prompts": [] }),
+        "resources/list" => json!({ "resources": resources() }),
+        "resources/templates/list" => json!({ "resourceTemplates": [] }),
+        "resources/read" => {
+            let uri = params.get("uri").and_then(Value::as_str).unwrap_or("");
+            match read_resource(&ai(engine), uri) {
+                Ok(v) => v,
+                Err(e) => return Some(rpc_error(id, -32002, &e)),
+            }
+        }
+        "prompts/list" => json!({ "prompts": prompts() }),
+        "prompts/get" => {
+            let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+            match get_prompt(name, params.get("arguments").unwrap_or(&json!({}))) {
+                Ok(v) => v,
+                Err(e) => return Some(rpc_error(id, -32602, &e)),
+            }
+        }
         _ => return Some(rpc_error(id, -32601, &format!("méthode inconnue : {method}"))),
     };
     Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
@@ -558,10 +714,36 @@ mod tests {
     }
 
     #[test]
+    fn guides_resources_prompts() {
+        // Chaque guide est servi en ressource et par get_guide.
+        let r = resources();
+        let uris: Vec<&str> = r.as_array().unwrap().iter().map(|x| x["uri"].as_str().unwrap()).collect();
+        assert!(uris.contains(&"lumidmx://guide/style") && uris.contains(&"lumidmx://rig"));
+        for (k, _, text) in crate::ai::GUIDES {
+            assert!(text.starts_with("# ") && text.len() > 1000, "guide {k}");
+            assert_eq!(crate::ai::guide(k).unwrap(), *text);
+        }
+        assert!(crate::ai::guide("effects").is_ok());
+        assert!(crate::ai::guide("danse").unwrap_err().contains("style"));
+        // Prompts : arguments obligatoires, texte qui cite les bons outils.
+        for p in prompts().as_array().unwrap() {
+            let name = p["name"].as_str().unwrap();
+            let args = json!({ "audio": "x.mp3", "scene": "Refrain", "demande": "plus rouge", "modele": "Acme Spot" });
+            let msg = get_prompt(name, &args).unwrap();
+            assert_eq!(msg["messages"][0]["role"], "user");
+        }
+        let show = get_prompt("creer_show_musique", &json!({ "audio": "Tiger.mp3", "style": "rock" })).unwrap();
+        let text = show["messages"][0]["content"]["text"].as_str().unwrap();
+        assert!(text.contains("Tiger.mp3") && text.contains("rock") && text.contains("analyze_audio"));
+        assert!(get_prompt("creer_show_musique", &json!({})).unwrap_err().contains("audio"));
+        assert!(get_prompt("inconnu", &json!({})).is_err());
+    }
+
+    #[test]
     fn tool_schemas() {
         let t = tools();
         let names: Vec<&str> = t.as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
-        assert_eq!(names.len(), 20);
+        assert_eq!(names.len(), 23);
         assert!(names.contains(&"save_scene") && names.contains(&"undo"));
         let mut uniq = names.clone();
         uniq.sort_unstable();

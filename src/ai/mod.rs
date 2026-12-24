@@ -12,6 +12,7 @@
 
 pub mod audio;
 pub mod compose;
+pub mod fixtures;
 pub mod rig;
 
 use crate::engine::{Command, Engine, Event};
@@ -25,6 +26,23 @@ use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
+
+/// Guides pour l'IA (embarqués dans l'exécutable) : nom, titre, texte Markdown.
+pub const GUIDES: &[(&str, &str, &str)] = &[
+    ("style", "Guide de style : composer un show par genre (en rôles, pour tout parc)", include_str!("guides/style.md")),
+    ("effets", "Guide des effets : formes, réglages, limites, valeurs de départ", include_str!("guides/effets.md")),
+    ("fixtures", "Guide : écrire une définition de fixture à partir d'une notice", include_str!("guides/fixtures.md")),
+];
+
+/// Texte d'un guide par son nom.
+pub fn guide(name: &str) -> Result<&'static str, String> {
+    let n = compose::norm(name);
+    GUIDES
+        .iter()
+        .find(|(k, _, _)| *k == n || (n == "effects" && *k == "effets"))
+        .map(|(_, _, t)| *t)
+        .ok_or_else(|| format!("guide « {name} » inconnu ; guides : {}", GUIDES.iter().map(|(k, _, _)| *k).collect::<Vec<_>>().join(", ")))
+}
 
 /// Points de retour gardés pour `undo`.
 const MAX_UNDO: usize = 30;
@@ -613,6 +631,57 @@ impl Ai {
         Ok(out)
     }
 
+    /// Définition d'un modèle de la bibliothèque, au format de save_fixture_def.
+    pub fn get_fixture_def(&self, a: &Value) -> Result<Value, String> {
+        let key = text(a, "model").ok_or("paramètre « model » manquant (clé donnée par search_fixtures)")?;
+        let d = self.engine.fixture_def(&key).ok_or(format!("modèle « {key} » absent de la bibliothèque (voir search_fixtures)"))?;
+        let (_, modes, warnings) = fixtures::review(&d)?;
+        let mut extra = serde_json::Map::new();
+        extra.insert("definition".into(), fixtures::to_json(&d));
+        Ok(fixtures::result(&key, modes, warnings, extra))
+    }
+
+    /// Crée ou remplace une définition de fixture (bibliothèque de l'utilisateur, data/fixtures).
+    /// Avec dry_run : seulement ce que LumiDMX en comprend et les avertissements.
+    pub fn save_fixture_def(&self, a: &Value) -> Result<Value, String> {
+        let d = fixtures::parse_def(a.get("definition").ok_or("paramètre « definition » manquant")?)?;
+        let (key, modes, mut warnings) = fixtures::review(&d)?;
+        let dry = flag(a, "dry_run");
+        let existing = self.library_source(&key);
+        let patched: Vec<(String, String)> = self.engine.read_show(|s, _| s.fixtures.iter().filter(|f| f.def == key).map(|f| (f.name.clone(), f.mode.clone())).collect());
+        let broken = fixtures::broken_modes(&patched, &d);
+        if !broken.is_empty() {
+            warnings.push(format!("ces fixtures du patch utilisent un mode qui disparaît et n'émettront plus rien : {}", broken.join(", ")));
+        }
+        let mut extra = serde_json::Map::new();
+        if let Some(src) = &existing {
+            extra.insert("replaces".into(), json!(format!("définition existante ({src})")));
+            if !patched.is_empty() {
+                extra.insert("patched".into(), json!(patched.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>()));
+            }
+        }
+        if dry {
+            return Ok(mark_dry(fixtures::result(&key, modes, warnings, extra), true));
+        }
+        if self.engine.ai_locked() {
+            return Err("mode spectacle actif : les modifications par l'IA sont désactivées (à lever par l'utilisateur dans l'onglet Projet)".into());
+        }
+        if existing.is_some() && !flag(a, "overwrite") {
+            return Err(format!(
+                "« {key} » existe déjà dans la bibliothèque ({}) : demander à l'utilisateur, puis relancer avec overwrite: true pour la remplacer (get_fixture_def pour partir de l'existante)",
+                existing.unwrap_or_default()
+            ));
+        }
+        let saved = self.engine.save_fixture(d)?;
+        extra.insert("note".into(), json!(format!("enregistrée dans la bibliothèque de l'utilisateur ; à patcher avec patch_fixtures (model « {saved} »). Pas d'undo pour une définition : garder l'ancienne (get_fixture_def) avant de la remplacer")));
+        Ok(fixtures::result(&saved, modes, warnings, extra))
+    }
+
+    /// Provenance d'un modèle de la bibliothèque (None s'il n'existe pas).
+    fn library_source(&self, key: &str) -> Option<String> {
+        self.engine.library_entries().into_iter().find(|e| e.key == key).map(|e| e.source)
+    }
+
     /// Patche des fixtures (première place libre par défaut) et les range éventuellement dans un groupe.
     pub fn patch_fixtures(&self, a: &Value) -> Result<Value, String> {
         let key = text(a, "model").ok_or("paramètre « model » manquant (clé donnée par search_fixtures)")?;
@@ -1053,6 +1122,37 @@ mod tests {
         assert_eq!(ai.rig().positions[0].fixtures.len(), 1);
         assert_eq!(ai.delete_items(&json!({ "kind": "position", "items": ["public"] })).unwrap()["deleted"][0], "Public");
         assert_eq!(ai.delete_items(&json!({ "kind": "group", "items": ["Contre"] })).unwrap()["deleted"][0], "Contre");
+    }
+
+    #[test]
+    fn create_fixture_definition() {
+        let (e, ai, _) = setup();
+        let def = json!({ "manufacturer": "Acme", "model": "Wash 7", "kind": "Moving Head", "pan_max": 540, "tilt_max": 200,
+            "channels": [ { "name": "Pan", "attr": "pan" }, { "name": "Tilt", "attr": "tilt" }, { "name": "Dimmer", "attr": "dimmer" },
+                          { "name": "R", "attr": "rouge" }, { "name": "V", "attr": "vert" }, { "name": "B", "attr": "bleu" },
+                          { "name": "Strobe", "attr": "shutter", "caps": [ { "min": 0, "max": 9, "name": "Ouvert" }, { "min": 10, "max": 255, "name": "Strobe lent → rapide" } ] } ] });
+        // Essai : rôle déduit, rien d'écrit.
+        let dry = ai.save_fixture_def(&json!({ "definition": def, "dry_run": true })).unwrap();
+        assert_eq!((dry["model"].as_str(), dry["modes"][0]["role"].as_str()), (Some("acme/wash-7"), Some("lyre wash")));
+        assert_eq!(ai.search_fixtures(&json!({ "query": "acme" })).unwrap()["total"], 0);
+        // Enregistrement, puis patch et scène.
+        ai.save_fixture_def(&json!({ "definition": def })).unwrap();
+        let got = ai.get_fixture_def(&json!({ "model": "acme/wash-7" })).unwrap();
+        assert_eq!(got["definition"]["panMax"], 540.0);
+        assert_eq!(got["definition"]["modes"][0]["name"], "7 canaux"); // mode par défaut
+        ai.patch_fixtures(&json!({ "model": "acme/wash-7", "count": 2, "group": "Wash" })).unwrap();
+        let r = ai.save_scene(&json!({ "name": "Rouge", "looks": [ { "target": "Wash", "color": "rouge" } ] })).unwrap();
+        assert!(r.get("warnings").is_none(), "{r}");
+        let id = e.read_show(|s, _| s.fixtures.iter().find(|f| f.def == "acme/wash-7").unwrap().id);
+        assert_eq!(scene_vals(&e, "Rouge", id)[2..7], [Some(255), Some(255), Some(0), Some(0), Some(4)]); // dimmer, R, V, B, obturateur ouvert
+        // Remplacement : refusé sans overwrite ; un mode qui disparaît est signalé.
+        let mut v2 = def.clone();
+        v2["modes"] = json!([ { "name": "3 canaux", "channels": ["Dimmer", "R", "V"] } ]);
+        assert!(ai.save_fixture_def(&json!({ "definition": v2 })).unwrap_err().contains("overwrite"));
+        let d2 = ai.save_fixture_def(&json!({ "definition": v2, "dry_run": true })).unwrap();
+        assert!(d2["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("Wash 7 1")), "{d2}");
+        assert!(ai.save_fixture_def(&json!({ "definition": v2, "overwrite": true })).is_ok());
+        assert_eq!(ai.get_fixture_def(&json!({ "model": "acme/wash-7" })).unwrap()["modes"][0]["channels"], 3);
     }
 
     use crate::fx::FxShape as FxShapeT;

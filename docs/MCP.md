@@ -95,6 +95,7 @@ même façon : une commande, `lumidmx`, et l'argument `--mcp`.
 | `get_status` | — | Mode spectacle, sorties (Open DMX, Art-Net), timeline en cours et position, programmer non vide, effets live, BPM, grand master, blackout |
 | `get_rig` | — | Univers ; fixtures (nom, modèle, adresse « 1.29 », groupes, **rôle**, **capacités en clair**, zone de sécurité, nombre de cellules) ; groupes ; positions nommées |
 | `get_show` | — | Dossiers, scènes (id, nom, dossier, nombre de fixtures et d'effets), chasers, timelines (musique, durée, BPM, nombre de clips), enchaînement |
+| `get_guide` | `topic` : `style`, `effets`, `fixtures` | Guide à lire avant de composer ou de créer une fixture |
 | `get_scene` | `scene` | Contenu lisible par groupe et par fixture, effets compris |
 | `get_timeline` | `timeline` | Propriétés et clips (nom de scène, piste, début et fin en secondes et en mesures) |
 
@@ -114,6 +115,30 @@ même façon : une commande, `lumidmx`, et l'argument `--mcp`.
 | `save_group` | `name`, `fixtures`, `id?`, `mode` : `replace`, `add`, `remove` | Crée ou modifie un groupe (l'ordre compte pour les effets) |
 | `set_zone` | `fixtures`, `pan: [min, max]`, `tilt: [min, max]` (null = course complète, absent = inchangé) | Zone de sécurité des têtes mobiles ; les fixtures sans pan / tilt sont ignorées |
 | `save_position` | `name`, `fixtures`, `pan`, `tilt` (0..1, ou `[début, fin]` en éventail) | Position nommée (« public »…), enregistrée dans le projet et complétée fixture par fixture ; s'utilise ensuite par son nom dans `save_scene` (`"position": "public"`) |
+
+| `get_fixture_def` | `model` | Définition complète d'un modèle (canaux, fonctions, plages nommées, modes, cellules), au format de `save_fixture_def`, avec le rôle et les capacités déduits par mode |
+| `save_fixture_def` | `definition`, `overwrite?`, `dry_run?` | Crée (ou remplace, avec `overwrite`) une définition dans la bibliothèque de l'utilisateur (`data/fixtures`, format QLC+) |
+
+**Créer un modèle absent de la bibliothèque** : l'utilisateur donne la notice (tableau DMX) à
+l'IA, qui écrit la définition au format de l'éditeur de fixtures :
+- `manufacturer`, `model`, `kind` (type QLC+), `pan_max` / `tilt_max` en degrés ;
+- `channels` : `name`, `attr` (fonction : nom du moteur ou alias français : « intensité »,
+  « roue de couleurs », « obturateur »…), `fine`, `default`, `caps` (plages `min`, `max`,
+  `name`, `color`) ;
+- `modes` : canaux par nom dans l'ordre des adresses, `heads` pour les cellules (absent : un
+  mode avec tous les canaux).
+
+L'IA l'essaie avec `dry_run` : LumiDMX relit la définition comme la bibliothèque le fera et
+renvoie, pour chaque mode, le rôle et les capacités qu'il en comprend. Il signale aussi ce qui
+fonctionnerait mal :
+- roue de couleurs sans `#rrggbb` (pas de couleur la plus proche) ;
+- obturateur sans plage « Ouvert » alors que le repos est en strobe ;
+- pan / tilt sans amplitude ;
+- gobos sans noms ;
+- remplacement qui ferait disparaître un mode utilisé dans le patch.
+
+Une définition existante n'est remplacée qu'avec `overwrite` (et l'accord de l'utilisateur), et
+il n'y a pas d'`undo` pour les définitions. Refusé en mode spectacle.
 
 Les positions nommées figurent dans `get_rig`. `delete_items` supprime aussi groupes
 (`group`), positions (`position`) et fixtures (`fixture` : dé-patch, retirées partout).
@@ -182,15 +207,30 @@ premier temps (`first_beat`), comme la règle de la timeline.
 | `transport` | `action` (`play`, `pause`, `stop`, `seek`), `timeline?`, `at?` | Lecture |
 | `undo` | `steps?`, `list?`, `force?` | Revient à un point de retour précédent |
 
-## Ressources et prompts
+## Guides, ressources et prompts
 
-- `lumidmx://guide/effets` : formes d'effets, paramètres, limites.
-- `lumidmx://guide/style` : règles par genre, exprimées en rôles (rock : tableaux fixes, mouvements
-  sur 8 à 16 temps, flashs sur les accents ; électro : chenillards sur le kick, mouvements sur 2 à
-  4 temps ; ballade : fondus longs, peu de mouvement).
-- `lumidmx://rig` : le patch en clair.
-- Prompts : `creer_show_musique(audio, style?)`, `configurer_materiel`,
-  `retoucher_scene(scene, demande)`.
+Trois guides en Markdown, embarqués dans l'exécutable (`src/ai/guides/`), rédigés en rôles pour
+valoir avec n'importe quel parc :
+- **style** : méthode (écouter, palette, une scène par idée, couches sur la timeline, vérifier) et
+  règles par genre (rock : tableaux fixes, mouvements sur 8 à 16 temps, impacts blancs sur les
+  accents ; électro : `chase` sur le kick, mouvements sur 2 à 4 temps, montées et drops ; ballade :
+  fondus longs ; hip-hop, funk) ;
+- **effets** : catégories, le look comme base, réglages, formes d'intensité, valeurs de départ,
+  boutons rapides en clips ;
+- **fixtures** : écrire une définition à partir d'une notice.
+
+Ils sont servis de deux façons, car tous les assistants ne lisent pas les ressources MCP :
+l'outil `get_guide(topic)` et les ressources `lumidmx://guide/style`, `…/effets`, `…/fixtures`.
+Ressources aussi : `lumidmx://rig` et `lumidmx://show` (comme `get_rig`, `get_show`).
+
+Prompts (demandes toutes prêtes, menu « / » de certains assistants) :
+- `creer_show_musique(audio, style?)` ;
+- `configurer_materiel` ;
+- `retoucher_scene(scene, demande)` ;
+- `creer_fixture(modele)`.
+
+Chacun décrit les étapes à suivre et les outils à utiliser, avec validation par l'utilisateur
+aux moments clés (structure du morceau, noms des groupes, positions).
 
 ## Hors version 1
 
@@ -204,6 +244,7 @@ de la vue 3D, pilotage live en direct.
   - `audio.rs` : analyse d'un fichier audio (décodage symphonia, enveloppes par bande, tempo par
     peigne de phase, énergie par mesure, sections, accents).
   - `rig.rs` : capacités et rôle de chaque fixture déduits de sa définition ; description lisible.
+  - `fixtures.rs` : définitions de fixtures (lecture, création, examen avant enregistrement).
   - `compose.rs` : looks génériques → valeurs de canaux (fonction des canaux, plages nommées),
     effets, description lisible d'une scène ou de la sortie, dates en mesures et temps.
   - `mod.rs` : les actions (lecture, modifications par `Engine::edit_show`, points de retour,
@@ -230,4 +271,9 @@ de la vue 3D, pilotage live en direct.
 - [x] Positions nommées (`save_position`, `Show::positions`), outils de matériel
       (`search_fixtures`, `patch_fixtures`, `save_group`, `set_zone`) : tests du moteur, essai
       réel (position en éventail sur 4 lyres, patch de barres à la première place libre)
-- [ ] Ressources (guides de style et d'effets) et prompts
+- [x] Définitions de fixtures (`get_fixture_def`, `save_fixture_def`) : tests du moteur
+      (création, patch, scène, remplacement), relecture des définitions réelles de l'utilisateur
+- [x] Guides (style, effets, fixtures), outil `get_guide`, ressources et prompts : tests, essai
+      complet par la passerelle stdio
+
+**Version 1 terminée** : 23 outils, 5 ressources, 4 prompts.
