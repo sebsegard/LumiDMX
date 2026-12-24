@@ -351,6 +351,8 @@ pub enum Command {
     PresetDelete { id: u32 },
     /// Son en direct : entrée audio, suivi du tempo, sensibilité (data/sound.json).
     SoundSet { config: crate::sound::SoundConfig },
+    /// Relit la liste des entrées audio du système (panneau « Son en direct »).
+    SoundScan,
     /// Crée (id None) ou remplace une liste de cues.
     CueListSave {
         id: Option<u32>,
@@ -520,6 +522,8 @@ struct State {
     /// Son en direct : réglages (data/sound.json) et suivi des messages du contrôleur virtuel.
     sound_cfg: crate::sound::SoundConfig,
     sound_track: SoundTrack,
+    /// Entrées audio connues (dernière liste demandée par `SoundScan`).
+    sound_devices: Vec<String>,
 }
 
 /// Suivi du contrôleur virtuel « Son » : dernières valeurs envoyées, événements déjà vus,
@@ -1564,6 +1568,7 @@ impl Engine {
             ai_lock: fs::read(data_dir.join("mcp.json")).ok().and_then(|b| serde_json::from_slice::<McpFile>(&b).ok()).unwrap_or_default().locked,
             sound_cfg: fs::read(data_dir.join("sound.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(),
             sound_track: SoundTrack { cc: [0; 4], kicks: 0, beats: 0, note_off: vec![], sent_at: Instant::now() },
+            sound_devices: vec![],
         };
         let sound = crate::sound::Sound::new();
         if st.sound_cfg.enabled {
@@ -1623,7 +1628,8 @@ impl Engine {
         v.extend(structure_events(&s));
         v.push(Event::Transport(self.transport_of(&s)));
         v.push(Event::AiLock { on: s.ai_lock });
-        v.push(Event::SoundConfig { config: s.sound_cfg.clone(), devices: crate::sound::Sound::devices() });
+        // Entrées audio : liste demandée par l'interface (`soundScan`), pas à chaque connexion.
+        v.push(Event::SoundConfig { config: s.sound_cfg.clone(), devices: s.sound_devices.clone() });
         v
     }
 
@@ -2361,7 +2367,11 @@ impl Engine {
                 }
                 self.sound.configure(&config);
                 s.sound_cfg = config;
-                evs.push(Event::SoundConfig { config: s.sound_cfg.clone(), devices: crate::sound::Sound::devices() });
+                evs.push(Event::SoundConfig { config: s.sound_cfg.clone(), devices: s.sound_devices.clone() });
+            }
+            Command::SoundScan => {
+                s.sound_devices = crate::sound::Sound::devices();
+                evs.push(Event::SoundConfig { config: s.sound_cfg.clone(), devices: s.sound_devices.clone() });
             }
             Command::PresetApply { id } => {
                 let p = s.show.presets.iter().find(|p| p.id == id).ok_or("preset introuvable")?.clone();

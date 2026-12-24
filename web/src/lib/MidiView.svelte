@@ -185,6 +185,10 @@
   function addToSound(src: { kind: 'cc' | 'note'; number: number }) {
     if (action) cmd({ t: 'midiMapAdd', device: SOUND_DEVICE, kind: src.kind, channel: 0, number: src.number, action });
   }
+  // Liste des entrées audio : demandée à l'ouverture de l'onglet (le moteur ne la fait pas seul).
+  $effect(() => {
+    if (dmx.online) cmd({ t: 'soundScan' });
+  });
   function setSound(patch: Partial<typeof dmx.sound.config>) {
     cmd({ t: 'soundSet', config: { ...dmx.sound.config, ...patch } });
   }
@@ -354,6 +358,7 @@
             <option value="">Par défaut du système</option>
             {#each dmx.sound.devices as d}<option value={d}>{d}</option>{/each}
           </select>
+          <button title="Relire la liste des entrées audio (carte son branchée après coup)" onclick={() => cmd({ t: 'soundScan' })}>↻</button>
         </label>
         <label title="Amplifie ou atténue les bandes (niveaux trop faibles ou saturés)">Sensibilité
           <input type="range" min="0.2" max="3" step="0.1" value={dmx.sound.config.gain} onchange={(e) => setSound({ gain: +e.currentTarget.value })} />

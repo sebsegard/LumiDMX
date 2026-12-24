@@ -396,8 +396,12 @@ impl Sound {
         Status { device: s.device.clone(), error: s.error.clone(), snap: s.analyzer.as_ref().map(|a| a.snapshot()).unwrap_or_default() }
     }
 
-    /// Entrées audio du système.
+    /// Entrées audio du système. Appelé seulement à la demande (panneau « Son en direct »
+    /// ouvert, réglage modifié), jamais à chaque connexion d'interface, et une liste à la fois :
+    /// sous Windows sans carte son, des listes simultanées faisaient planter le processus.
     pub fn devices() -> Vec<String> {
+        static SCAN: Mutex<()> = Mutex::new(());
+        let _one = SCAN.lock().unwrap_or_else(|e| e.into_inner());
         let host = rodio::cpal::default_host();
         host.input_devices().map(|ds| ds.filter_map(|d| d.name().ok()).collect()).unwrap_or_default()
     }
