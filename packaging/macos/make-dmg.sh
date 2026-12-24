@@ -66,6 +66,35 @@ mkdir -p "$STAGE"
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 cp "$ROOT/README.md" "$STAGE/LISEZMOI.md"
-hdiutil create -volname "LumiDMX ${VERSION}" -srcfolder "$STAGE" -ov -format UDZO \
-  "$OUT/lumidmx-${VERSION}-macos-universal.dmg" > /dev/null
-echo "$OUT/lumidmx-${VERSION}-macos-universal.dmg"
+echo "Contenu de l'image :"
+du -sh "$STAGE"/*
+
+# En deux temps (image vide de taille connue, remplie, puis compressée) : `hdiutil create
+# -srcfolder` produisait sur les machines de GitHub une image de 70 Ko, sans le programme.
+DMG="$OUT/lumidmx-${VERSION}-macos-universal.dmg"
+RW="$WORK/rw.dmg"
+MNT="$WORK/mnt"
+SIZE_MB=$(( $(du -sm "$STAGE" | cut -f1) + 20 ))
+hdiutil create -size "${SIZE_MB}m" -fs HFS+ -volname "LumiDMX ${VERSION}" -ov "$RW"
+mkdir -p "$MNT"
+hdiutil attach "$RW" -nobrowse -noautoopen -mountpoint "$MNT"
+ditto "$STAGE" "$MNT"
+sync
+hdiutil detach "$MNT"
+rm -f "$DMG"
+hdiutil convert "$RW" -format UDZO -o "$DMG"
+
+# Vérification : l'image finale doit contenir le programme universel (sinon l'étape échoue).
+CHECK="$WORK/check"
+mkdir -p "$CHECK"
+hdiutil attach "$DMG" -nobrowse -noautoopen -readonly -mountpoint "$CHECK"
+ls -la "$CHECK" "$CHECK/LumiDMX.app/Contents/MacOS"
+test -x "$CHECK/LumiDMX.app/Contents/MacOS/lumidmx"
+lipo -info "$CHECK/LumiDMX.app/Contents/MacOS/lumidmx"
+hdiutil detach "$CHECK"
+BYTES=$(stat -f%z "$DMG")
+if [ "$BYTES" -lt 1000000 ]; then
+  echo "image disque trop petite ($BYTES octets) : le programme n'y est pas" >&2
+  exit 1
+fi
+echo "$DMG ($BYTES octets)"
