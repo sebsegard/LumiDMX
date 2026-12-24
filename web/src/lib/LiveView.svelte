@@ -10,7 +10,7 @@
   // `playbackReleaseAll`, `liveLayout`, `groupMaster` (masters de groupe).
   import Fader from './Fader.svelte';
   import { dmx, cmd, live, type Playback, type PbState } from './dmx.svelte';
-  import { PAGES, perPage, targetName } from './shows';
+  import { PAGES, perPage, targetName, cueLabel } from './shows';
 
   let page = $state(0);
   let editMode = $state(false);
@@ -186,6 +186,11 @@
                 {#each dmx.chasers as c}<option value="chaser:{c.id}">{c.folder ? `${c.folder} / ` : ''}{c.name}</option>{/each}
               </optgroup>
             {/if}
+            {#if dmx.cuelists.length}
+              <optgroup label="Listes de cues">
+                {#each dmx.cuelists as c}<option value="cueList:{c.id}">{c.folder ? `${c.folder} / ` : ''}{c.name}</option>{/each}
+              </optgroup>
+            {/if}
           </select>
         </label>
         {#if editingPb}
@@ -218,6 +223,7 @@
     {#if p}
       <span class="pname">{targetName(p.target)}</span>
       {#if p.target.kind === 'chaser'}<span class="pstep">pas {(st?.step ?? 0) + 1}/{steps(p)}</span>{/if}
+      {#if p.target.kind === 'cueList'}<span class="pstep">{cueLabel(p.target, st?.step, !!st?.on)}</span>{/if}
       <span class="plevel" style:width="{(st?.level ?? 0) * 100}%"></span>
     {:else}
       <span class="pname dim">{editMode ? '+ affecter' : ''}</span>
@@ -233,7 +239,7 @@
     </div>
     <div class="title" title={p ? targetName(p.target) : 'vide'}>
       {#if p}
-        <span class="kind">{p.target.kind === 'chaser' ? 'Chaser' : 'Scène'}</span>
+        <span class="kind">{p.target.kind === 'chaser' ? 'Chaser' : p.target.kind === 'cueList' ? 'Cues' : 'Scène'}</span>
         {targetName(p.target)}
       {:else}
         <span class="kind">vide</span>
@@ -251,6 +257,12 @@
         <div class="step">
           pas {(st?.step ?? 0) + 1}/{steps(p)}
           <button class="next" onclick={() => cmd({ t: 'playbackNext', slot })} title="Pas suivant">▶▶</button>
+        </div>
+      {/if}
+      {#if p.target.kind === 'cueList'}
+        <div class="step">
+          <button class="next" onclick={() => cmd({ t: 'cueBack', slot })} title="Cue précédente" disabled={!st?.on}>◀</button>
+          <span class="cue">{cueLabel(p.target, st?.step, !!st?.on)}</span>
         </div>
       {/if}
       <button class="go" onclick={() => cmd({ t: 'playbackToggle', slot })}>GO</button>

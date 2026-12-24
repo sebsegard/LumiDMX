@@ -24,6 +24,7 @@ mod playback;
 mod project;
 mod server;
 mod show;
+mod sound;
 mod stage;
 mod timeline;
 mod tls;

@@ -60,7 +60,10 @@ export interface SceneSummary { id: number; name: string; fixtures: number; chan
 export type ChaserMode = 'loop' | 'pingPong' | 'random' | 'once';
 export interface Chaser { id: number; name: string; steps: number[]; holdMs: number; fadeMs: number; mode: ChaserMode; folder: string }
 /** Ce qu'un playback, une touche ou un message MIDI déclenche. */
-export type Target = { kind: 'scene' | 'chaser'; id: number };
+export type Target = { kind: 'scene' | 'chaser' | 'cueList'; id: number };
+/** Liste de cues : chaque GO de son playback passe à la cue suivante. */
+export interface Cue { scene: number; name: string | null; fadeMs: number; delayMs: number; followMs: number | null }
+export interface CueList { id: number; name: string; cues: Cue[]; tracking: boolean; wrap: boolean; folder: string }
 export type ButtonMode = 'toggle' | 'flash';
 // Playback : emplacement (slot) de la vue Live affecté à une scène/un chaser,
 // avec fader de niveau et bouton ; PbState = son état courant envoyé par le moteur.
@@ -82,12 +85,15 @@ export type MidiAction =
   | { type: 'playbackLevel' | 'playbackGo' | 'playbackFlash' | 'playbackNext'; index: number }
   | { type: 'master' | 'blackout' | 'tap' | 'pageNext' | 'pagePrev' | 'fxAllOff' | 'releaseAll' | 'reset' }
   | { type: 'fxToggle' | 'fxLevel'; category: FxCategory; slot: number }
-  | { type: 'targetGo' | 'targetFlash'; target: Target }
+  | { type: 'targetGo' | 'targetFlash' | 'cueBack'; target: Target }
   | { type: 'dmxChannels'; channels: number[] }
   | { type: 'groupDimmer' | 'groupMaster'; group: number }
   | { type: 'quick'; kind: QuickKind }
   | { type: 'timelinePlay' | 'timelineStop' | 'setlistNext' };
 export type QuickKind = 'strobe' | 'magic' | 'blinder';
+/** Preset (palette) : valeurs d'une famille de paramètres par fixture (id → valeur par position). */
+export type PresetKind = 'intensity' | 'color' | 'position' | 'beam';
+export interface Preset { id: number; name: string; kind: PresetKind; values: Record<string, (number | null)[]> }
 export interface QuickButton { groups: number[]; hold: boolean; rate: number; white: boolean }
 export type QuickConfig = Record<QuickKind, QuickButton>;
 // Timeline : show timecodé (secondes) sur une piste audio optionnelle ; chaque clip
@@ -170,6 +176,15 @@ export const dmx = $state({
   aiLock: false,
   /** Scène (ou chaser) jouée par le bouton Reset (null : noir). */
   startTarget: null as Target | null,
+  /** Son en direct : réglages (propres au PC), entrées audio, analyse (~10 Hz quand actif). */
+  sound: { config: { enabled: false, device: null as string | null, follow: false, gain: 1 }, devices: [] as string[] },
+  soundStatus: { device: null as string | null, error: null as string | null, levels: [0, 0, 0, 0], bpm: null as number | null, confidence: 0 },
+  /** Presets (palettes) du projet. */
+  presets: [] as Preset[],
+  /** Listes de cues (conduites) du projet. */
+  cuelists: [] as CueList[],
+  /** Presets actifs dans le programmer : id de fixture → presets dont les valeurs sont intactes. */
+  progRefs: {} as Record<string, number[]>,
   /** Message d'erreur affiché en toast (effacé après 5 s). */
   error: null as string | null,
 });
@@ -249,6 +264,11 @@ export function connect() {
       case 'setlist': dmx.setlist = m.setlist; break;
       case 'aiLock': dmx.aiLock = m.on; break;
       case 'startTarget': dmx.startTarget = m.target; break;
+      case 'presets': dmx.presets = m.presets; break;
+      case 'cueLists': dmx.cuelists = m.cuelists; break;
+      case 'progRefs': dmx.progRefs = m.refs; break;
+      case 'soundConfig': dmx.sound = { config: m.config, devices: m.devices }; break;
+      case 'sound': { const { t: _t, ...st } = m; dmx.soundStatus = st; break; }
       // `at` horodate la réception : les vues extrapolent la position de lecture entre deux messages.
       case 'transport': { const { t: _t, ...tr } = m; dmx.transport = { ...tr, at: performance.now() }; break; }
       case 'project': dmx.project = { name: m.name, dirty: m.dirty }; break;

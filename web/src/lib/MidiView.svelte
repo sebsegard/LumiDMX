@@ -14,6 +14,7 @@
   const ACTIONS: { type: ActType; label: string; group: string }[] = [
     { type: 'targetGo', label: 'Lancer une scène / un chaser (GO)', group: 'Scènes et chasers' },
     { type: 'targetFlash', label: "Flash d'une scène / d'un chaser", group: 'Scènes et chasers' },
+    { type: 'cueBack', label: 'Liste de cues : cue précédente', group: 'Scènes et chasers' },
     { type: 'playbackLevel', label: 'Niveau de playback (fader)', group: 'Playbacks de la page MIDI' },
     { type: 'playbackGo', label: 'GO de playback', group: 'Playbacks de la page MIDI' },
     { type: 'playbackFlash', label: 'Flash de playback', group: 'Playbacks de la page MIDI' },
@@ -56,7 +57,7 @@
 
   const needsIndex = (t: ActType) => t.startsWith('playback');
   const needsFx = (t: ActType) => t === 'fxToggle' || t === 'fxLevel';
-  const needsTarget = (t: ActType) => t === 'targetGo' || t === 'targetFlash';
+  const needsTarget = (t: ActType) => t === 'targetGo' || t === 'targetFlash' || t === 'cueBack';
   const needsGroup = (t: ActType) => t === 'groupDimmer' || t === 'groupMaster';
 
   /** « 1-4, 10, 2.1-8 » → canaux absolus 1.. (univers × 512 + adresse ; « 2.1-8 » = univers 2,
@@ -136,7 +137,11 @@
       return `${base} n°${a.index + 1}${pb ? ` → ${targetName(pb.target)}` : ''}`;
     }
     if ('category' in a) return `${base} ${CATS.find((c) => c.key === a.category)?.label} FX ${a.slot + 1}`;
-    if ('target' in a) return `${a.type === 'targetGo' ? 'GO' : 'Flash'} ${a.target.kind === 'chaser' ? 'chaser' : 'scène'} « ${targetName(a.target)} »`;
+    if ('target' in a) {
+      const what = a.target.kind === 'chaser' ? 'chaser' : a.target.kind === 'cueList' ? 'liste de cues' : 'scène';
+      const verb = a.type === 'targetGo' ? 'GO' : a.type === 'cueBack' ? 'Cue précédente,' : 'Flash';
+      return `${verb} ${what} « ${targetName(a.target)} »`;
+    }
     if ('group' in a) return `${a.type === 'groupDimmer' ? 'Dimmer' : 'Master'} du groupe « ${groupName(a.group)} »`;
     if ('channels' in a) return `Canal${a.channels.length > 1 ? 'aux' : ''} DMX ${channelsLabel(a.channels)}`;
     return base;
@@ -149,6 +154,7 @@
   let byDevice = $derived.by(() => {
     const ctls = new Map<string, Ctl>();
     for (const m of dmx.midiMaps) {
+      if (m.device === SOUND_DEVICE) continue; // affichés dans « Son en direct »
       const key = `${m.device}|${m.kind}|${m.channel}|${m.number}`;
       const c = ctls.get(key) ?? { key, device: m.device, kind: m.kind, channel: m.channel, number: m.number, maps: [] };
       c.maps.push(m);
@@ -164,6 +170,24 @@
     for (const k of dmx.keyMaps) g.set(k.key, [...(g.get(k.key) ?? []), k]);
     return [...g.entries()].sort((a, b) => a[0].localeCompare(b[0]));
   });
+
+  // ---- Son en direct : contrôleur virtuel du moteur (src/sound.rs), canal 1.
+  const SOUND_DEVICE = 'Son (entrée audio)';
+  const SOUND_SOURCES: { key: string; name: string; kind: 'cc' | 'note'; number: number; hint: string }[] = [
+    { key: 'lvl', name: 'Niveau', kind: 'cc', number: 1, hint: 'Volume global (continu)' },
+    { key: 'bass', name: 'Graves', kind: 'cc', number: 2, hint: 'Sous 150 Hz : grosse caisse, basse (continu)' },
+    { key: 'mid', name: 'Médiums', kind: 'cc', number: 3, hint: '150 Hz à 2,5 kHz : voix, guitares (continu)' },
+    { key: 'high', name: 'Aigus', kind: 'cc', number: 4, hint: 'Au-dessus de 3 kHz : cymbales, charleston (continu)' },
+    { key: 'kick', name: 'Kick', kind: 'note', number: 36, hint: 'Chaque coup de grosse caisse détecté' },
+    { key: 'beat', name: 'Temps', kind: 'note', number: 37, hint: 'Chaque temps, selon le tempo détecté' },
+  ];
+  const soundMaps = (src: { kind: string; number: number }) => dmx.midiMaps.filter((m) => m.device === SOUND_DEVICE && m.kind === src.kind && m.number === src.number);
+  function addToSound(src: { kind: 'cc' | 'note'; number: number }) {
+    if (action) cmd({ t: 'midiMapAdd', device: SOUND_DEVICE, kind: src.kind, channel: 0, number: src.number, action });
+  }
+  function setSound(patch: Partial<typeof dmx.sound.config>) {
+    cmd({ t: 'soundSet', config: { ...dmx.sound.config, ...patch } });
+  }
 
   function addToControl(c: Ctl) {
     if (action) cmd({ t: 'midiMapAdd', device: c.device, kind: c.kind, channel: c.channel, number: c.number, action });
@@ -214,6 +238,11 @@
             {#if dmx.chasers.length}
               <optgroup label="Chasers">
                 {#each dmx.chasers as c}<option value="chaser:{c.id}">{c.folder ? `${c.folder} / ` : ''}{c.name}</option>{/each}
+              </optgroup>
+            {/if}
+            {#if dmx.cuelists.length}
+              <optgroup label="Listes de cues (GO = cue suivante)">
+                {#each dmx.cuelists as c}<option value="cueList:{c.id}">{c.folder ? `${c.folder} / ` : ''}{c.name}</option>{/each}
               </optgroup>
             {/if}
           </select>
@@ -316,6 +345,60 @@
   <section class="col wide">
     <div class="panel">
       <div class="head">
+        <h3>Son en direct <span class="count">{dmx.sound.config.enabled ? (dmx.soundStatus.device ?? '…') : 'arrêté'}</span></h3>
+        <button class={[{ sel: dmx.sound.config.enabled }]} onclick={() => setSound({ enabled: !dmx.sound.config.enabled })}>{dmx.sound.config.enabled ? 'Arrêter' : 'Activer'}</button>
+      </div>
+      <div class="row sound">
+        <label>Entrée
+          <select value={dmx.sound.config.device ?? ''} onchange={(e) => setSound({ device: e.currentTarget.value || null })}>
+            <option value="">Par défaut du système</option>
+            {#each dmx.sound.devices as d}<option value={d}>{d}</option>{/each}
+          </select>
+        </label>
+        <label title="Amplifie ou atténue les bandes (niveaux trop faibles ou saturés)">Sensibilité
+          <input type="range" min="0.2" max="3" step="0.1" value={dmx.sound.config.gain} onchange={(e) => setSound({ gain: +e.currentTarget.value })} />
+          <span class="mono">×{dmx.sound.config.gain.toFixed(1)}</span>
+        </label>
+        <label class="chk" title="Le tempo des effets suit la musique (sauf pendant une timeline qui a son propre tempo)">
+          <input type="checkbox" checked={dmx.sound.config.follow} onchange={(e) => setSound({ follow: e.currentTarget.checked })} /> Suivre le tempo
+        </label>
+      </div>
+      {#if dmx.sound.config.enabled}
+        {#if dmx.soundStatus.error}<p class="hint err">{dmx.soundStatus.error}</p>{/if}
+        <div class="meters">
+          {#each ['Niveau', 'Graves', 'Médiums', 'Aigus'] as name, i}
+            <div class="meter"><span>{name}</span><div class="bar"><div style:width={`${(dmx.soundStatus.levels[i] ?? 0) * 100}%`}></div></div></div>
+          {/each}
+        </div>
+        <p class="tempo">
+          Tempo détecté : <b>{dmx.soundStatus.bpm ? `${dmx.soundStatus.bpm.toFixed(1)} BPM` : '—'}</b>
+          <small>(confiance {Math.round((dmx.soundStatus.confidence ?? 0) * 100)} %){dmx.sound.config.follow && dmx.soundStatus.bpm ? ' · les effets suivent' : ''}</small>
+        </p>
+      {/if}
+      <table>
+        <tbody>
+          {#each SOUND_SOURCES as src (src.key)}
+            <tr>
+              <td class="ctl" title={src.hint}>{src.name}</td>
+              <td class="acts">
+                {#each soundMaps(src) as m (m.id)}
+                  <span class="chip">{describe(m.action)}<button title="Retirer cette action" onclick={() => cmd({ t: 'midiMapDelete', id: m.id })}>✕</button></span>
+                {/each}
+              </td>
+              <td class="x"><button title="Ajouter l'action construite à gauche" disabled={!action} onclick={() => addToSound(src)}>+</button></td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+      <p class="hint">
+        Les bandes se comportent comme des faders (niveau continu : master de groupe, niveau de playback, d'effet…) ou
+        comme des boutons au-delà de la moitié ; Kick et Temps comme des boutons brefs (flash, bouton rapide, pas suivant…).
+        Construisez une action à gauche, puis « + ».
+      </p>
+    </div>
+
+    <div class="panel">
+      <div class="head">
         <h3>Clavier <span class="count">{dmx.keyMaps.length}</span></h3>
       </div>
       {#if byKey.length === 0}
@@ -399,6 +482,53 @@
 </div>
 
 <style>
+  .sound {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: center;
+    font-size: 13px;
+  }
+  .sound label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .sound select {
+    max-width: 260px;
+  }
+  .meters {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+    margin: 8px 0 4px;
+  }
+  .meter span {
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .meter .bar {
+    height: 8px;
+    background: var(--line);
+    border-radius: 4px;
+    overflow: hidden;
+  }
+  .meter .bar div {
+    height: 100%;
+    background: var(--ok);
+    transition: width 0.08s linear;
+  }
+  .tempo {
+    font-size: 13px;
+    margin: 4px 0 8px;
+  }
+  .err {
+    color: var(--warn);
+  }
+  .sel {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
   .midi {
     flex: 1;
     display: grid;

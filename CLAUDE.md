@@ -15,6 +15,11 @@ Le moteur détient tout l'état ; l'interface envoie des commandes et affiche le
 - `src/show.rs` (contenu d'un projet), `playback.rs`, `fx.rs`, `timeline.rs`, `audio.rs`,
   `dmx/` (sortie OpenDMX D2XX / série, Art-Net), `midi.rs` + `midimap.rs`, `fixture/` (QLC+ / OFL),
   `server.rs` (HTTP, WebSocket, API), `project.rs`, `stage.rs`, `tls.rs`.
+- `src/sound.rs` : son en direct (entrée audio via `rodio::cpal`, analyse : bandes, kick, tempo,
+  phase), contrôleur virtuel « Son (entrée audio) » injecté dans les mappings MIDI
+  (`Engine::sound_tick`, `midi_msg` sans apprentissage). Presets : `show::Preset` + `Scene::refs`
+  (valeurs réécrites dans les scènes quand le preset change). Listes de cues : `show::CueList`,
+  `Target::CueList`, lecture dans `playback.rs` (`cue_go`, `cue_values`, suivi).
 - `src/ai/` : couche d'actions pour les assistants IA (analyse audio `audio.rs`, description
   générique du matériel `rig.rs`), et `src/mcp.rs` : serveur MCP (`POST /mcp` local, passerelle
   stdio `lumidmx --mcp`). Spécification et avancement : `docs/MCP.md`. Rien n'y est propre au parc
@@ -30,9 +35,11 @@ PowerShell (Windows). Rafraîchir le PATH si cargo / node introuvables :
 - Interface : `cd web; npm install` (une fois), puis `npm run build` → `web/dist/` (embarqué).
 - Moteur : `cargo build --release` (~2 min, LTO) → `target/release/lumidmx.exe`.
   **L'interface doit être compilée avant le moteur** (rust-embed lit `web/dist/` à la compilation).
-- Tests : `cargo test --release` (~40 tests du moteur : patch, programmer, playbacks, effets,
-  timeline, enchaînement, multi-univers, MIDI, Art-Net). Toujours les relancer après un changement
-  du moteur ; ajouter un test pour toute nouvelle logique moteur.
+- Tests : `cargo test --release` (~60 tests : patch, programmer, presets, playbacks, listes de
+  cues, effets, timeline, enchaînement, multi-univers, MIDI, son en direct, Art-Net, MCP). Toujours
+  les relancer après un changement du moteur ; ajouter un test pour toute nouvelle logique moteur.
+  Pour essayer sans toucher au moteur de l'utilisateur : `--target-dir target-mcp`, copie de
+  `data/` dans un dossier temporaire, `--port 8091 --no-https --output none --data <copie>`.
 - Lancer : `.\target\release\lumidmx.exe` (depuis la racine : données dans `data/`), interface sur
   http://localhost:8080 (HTTPS 8443 pour la télécommande installable).
 - `svelte-check` n'est pas utilisable ici (TypeScript 7) : `npm run build` sert de vérification.
@@ -86,13 +93,13 @@ PowerShell (Windows). Rafraîchir le PATH si cargo / node introuvables :
 - Les 8 lyres ont une zone de sécurité pan [0,4 ; 0,6], tilt [0 ; 0,5] (tête en bas : tilt plus
   faible = faisceau plus haut, vers le public).
 - Boutons rapides : Blinder → groupe 35 ; Strobe → groupes 16 et 21 ; Magic → tout.
-- Timelines : « Intro Fox » (21,9 s, 60 BPM) et « We Are Free » (remix trance, 130 BPM, 1er temps à
-  0,055 s), scènes dans les dossiers `TimeLine/Fox` et `TimeLine/We Are Free` ; enchaînement
-  Intro Fox → We Are Free. Pour créer un show calé sur une musique : décoder le MP3 dans le
-  navigateur (OfflineAudioContext), mesurer l'énergie par bandes, trouver le tempo par
-  autocorrélation des attaques graves, puis créer les scènes par le programmer (WebSocket) et poser
-  les clips sur les mesures. Pour une pulsation sur le kick, utiliser la forme Beam « chase »
-  (attaque sur le temps), pas « pulse » (maximum au milieu du temps).
+- Timelines : « Intro Fox » (21,9 s, 60 BPM), « We Are Free » (remix trance, 130 BPM), « Tiger »
+  (Eye of the Tiger, 108,66 BPM) et « Rock You » (We Will Rock You, 81,55 BPM), scènes dans
+  `TimeLine/<titre>` ; enchaînement Intro Fox → We Are Free. Pour créer un show calé sur une
+  musique : analyse par le moteur (`analyze_audio` du MCP : tempo, premier temps, sections,
+  accents), puis scènes et clips en mesures (outils MCP, ou programmer par WebSocket). Pour une
+  pulsation sur le kick, forme Beam « chase » (attaque sur le temps), pas « pulse ». Style rock :
+  tableaux fixes, mouvements lents (8 à 16 temps), pas de rythme trance.
 
 ## Releases et installateurs
 
@@ -110,5 +117,8 @@ PowerShell (Windows). Rafraîchir le PATH si cargo / node introuvables :
   (`%LOCALAPPDATA%\LumiDMX`, `~/.local/share/lumidmx`, `~/Library/Application Support/LumiDMX`).
 - `--open` ouvre le navigateur ; si le port est déjà pris (LumiDMX déjà lancé), ouvre l'interface
   existante et quitte.
-- Dépôt privé : les minutes macOS de GitHub Actions comptent 10 fois ; éviter les pushes inutiles
-  (regrouper les commits) ou rendre le dépôt public (minutes illimitées).
+- Dépôt public (GPL-3.0) : toute contribution est validée par le mainteneur (CONTRIBUTING.md),
+  branche `main` protégée. Les machines macOS de GitHub sont parfois saturées (job annulé faute de
+  machine) : relancer « Re-run failed jobs ». Notes de release : reprendre la section du
+  CHANGELOG.md et le tableau des téléchargements.
+- Ne jamais pousser sans l'accord de l'utilisateur.

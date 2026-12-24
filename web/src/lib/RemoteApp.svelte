@@ -11,7 +11,7 @@
   // Téléphone : onglets en bas ; tablette en largeur : deux colonnes. Choix mémorisés
   // dans localStorage (propres à l'appareil).
   import { dmx, cmd, live, type Playback, type PbState } from './dmx.svelte';
-  import { PAGES, perPage, targetName } from './shows';
+  import { PAGES, perPage, targetName, cueLabel } from './shows';
   import { CATEGORIES, SHAPE_LABEL } from './fxshapes';
   import QuickButtons from './QuickButtons.svelte';
   import ResetButton from './ResetButton.svelte';
@@ -255,6 +255,7 @@
     <span class="num">{p.slot + 1}{p.button === 'flash' ? ' ⚡' : ''}</span>
     <span class="name">{targetName(p.target)}</span>
     {#if p.target.kind === 'chaser'}<span class="sub">chaser · pas {(st?.step ?? 0) + 1}</span>{/if}
+    {#if p.target.kind === 'cueList'}<span class="sub">{cueLabel(p.target, st?.step, !!st?.on)}</span>{/if}
     <span class="pct">{Math.round((st?.level ?? 0) * 100)}%</span>
   </button>
 {/snippet}

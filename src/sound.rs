@@ -1,0 +1,573 @@
+//! Son en direct : une entrée audio (micro, entrée ligne, sortie de la table de mixage) analysée
+//! en temps réel pour jouer sans timeline préparée.
+//!
+//! - [`Analyzer`] (sans périphérique, testable) : niveau global et bandes (graves, médiums,
+//!   aigus) normalisés, détection des coups de grosse caisse (« kick »), tempo et phase du temps.
+//! - [`Sound`] : capture sur l'entrée choisie (cpal, via rodio) dans un thread dédié, qui nourrit
+//!   l'analyseur. Le moteur lit un instantané à chaque image (`Engine::publish_levels`) :
+//!   - il peut caler le tempo des effets sur la musique (« suivre le tempo ») ;
+//!   - il transforme les bandes, le kick et le temps en messages d'un contrôleur virtuel
+//!     « Son (entrée audio) », affectables aux mêmes actions que le MIDI (onglet MIDI).
+//!
+//! Le tempo vient de l'autocorrélation de l'enveloppe des attaques sur les 6 dernières secondes,
+//! pondérée autour de 120 BPM, puis stabilisée (médiane des dernières estimations) ; la phase,
+//! d'un peigne aligné sur les attaques. Rien n'est envoyé tant que la confiance est faible.
+
+use crate::ai::audio::Biquad;
+use rodio::cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// Nom du contrôleur virtuel dans les mappings MIDI.
+pub const DEVICE: &str = "Son (entrée audio)";
+// Sources du contrôleur virtuel (canal 1) : CC 1 niveau, CC 2 graves, CC 3 médiums, CC 4 aigus
+// (valeurs continues 0..127) ; note 36 kick, note 37 temps (appui bref à chaque événement).
+// Liste reprise par l'interface (MidiView.svelte, SOUND_SOURCES).
+
+/// Durée d'une trame d'analyse (≈ 86 par seconde).
+const HOP_S: f64 = 0.0116;
+/// Historique des attaques pour le tempo.
+const HISTORY_S: f64 = 6.0;
+/// Intervalle entre deux estimations du tempo.
+const TEMPO_EVERY_S: f64 = 0.5;
+const BPM_MIN: f64 = 60.0;
+const BPM_MAX: f64 = 200.0;
+
+/// Réglages (propres au PC : data/sound.json).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct SoundConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    /// Entrée audio (None : celle par défaut du système).
+    #[serde(default)]
+    pub device: Option<String>,
+    /// Caler le tempo des effets sur le tempo détecté (hors timeline avec tempo).
+    #[serde(default)]
+    pub follow: bool,
+    /// Sensibilité des bandes (1 = normale).
+    #[serde(default = "one")]
+    pub gain: f32,
+}
+
+fn one() -> f32 {
+    1.0
+}
+
+impl Default for SoundConfig {
+    fn default() -> Self {
+        Self { enabled: false, device: None, follow: false, gain: 1.0 }
+    }
+}
+
+/// Résultat de l'analyse à un instant.
+#[derive(Clone, Debug, Default, Serialize, PartialEq)]
+pub struct Snapshot {
+    /// Niveau global, graves, médiums, aigus (0..1).
+    pub levels: [f32; 4],
+    /// Tempo détecté (None tant que la confiance est trop faible).
+    pub bpm: Option<f32>,
+    /// Confiance dans le tempo (0..1).
+    pub confidence: f32,
+    /// Position dans le temps courant (0 = sur le temps).
+    #[serde(skip)]
+    pub phase: f64,
+    /// Compteurs d'événements (le moteur compare avec les valeurs déjà vues).
+    #[serde(skip)]
+    pub kicks: u64,
+    #[serde(skip)]
+    pub beats: u64,
+}
+
+/// Analyse en temps réel d'un flux mono.
+pub struct Analyzer {
+    sr: u32,
+    hop: usize,
+    /// Énergies (somme des carrés) et nombre d'échantillons de la trame en cours.
+    acc: [f64; 4],
+    count: usize,
+    lp_bass: Biquad,
+    hp_mid: Biquad,
+    lp_mid: Biquad,
+    hp_high: Biquad,
+    /// Maximum glissant de chaque bande (normalisation), décroît lentement.
+    peak: [f64; 4],
+    /// Niveaux lissés affichés.
+    smooth: [f64; 4],
+    prev_log: [f64; 2],
+    /// Enveloppe des attaques (trames).
+    odf: VecDeque<f64>,
+    /// Attaques des graves seules (kick).
+    kick_odf: VecDeque<f64>,
+    frame: u64,
+    last_kick: u64,
+    next_tempo: u64,
+    estimates: VecDeque<f64>,
+    bpm: Option<f64>,
+    confidence: f64,
+    /// Trame du dernier temps (fractionnaire) et période en trames.
+    beat_at: f64,
+    period: f64,
+    next_beat: f64,
+    kicks: u64,
+    beats: u64,
+    pub gain: f32,
+}
+
+impl Analyzer {
+    pub fn new(sr: u32) -> Self {
+        let hop = ((sr as f64 * HOP_S) as usize).max(64);
+        Self {
+            sr,
+            hop,
+            acc: [0.0; 4],
+            count: 0,
+            lp_bass: Biquad::new(sr, 150.0, false),
+            hp_mid: Biquad::new(sr, 150.0, true),
+            lp_mid: Biquad::new(sr, 2500.0, false),
+            hp_high: Biquad::new(sr, 3000.0, true),
+            peak: [1e-4; 4],
+            smooth: [0.0; 4],
+            prev_log: [0.0; 2],
+            odf: VecDeque::new(),
+            kick_odf: VecDeque::new(),
+            frame: 0,
+            last_kick: 0,
+            next_tempo: 0,
+            estimates: VecDeque::new(),
+            bpm: None,
+            confidence: 0.0,
+            beat_at: 0.0,
+            period: 0.0,
+            next_beat: f64::MAX,
+            kicks: 0,
+            beats: 0,
+            gain: 1.0,
+        }
+    }
+
+    fn fps(&self) -> f64 {
+        self.sr as f64 / self.hop as f64
+    }
+
+    /// Ajoute des échantillons mono (−1..1). Une trame se termine tous les `hop` échantillons,
+    /// à cheval sur plusieurs appels si besoin.
+    pub fn push(&mut self, samples: &[f32]) {
+        for &s in samples {
+            let v = s as f64;
+            let b = self.lp_bass.run(v);
+            let m = self.lp_mid.run(self.hp_mid.run(v));
+            let h = self.hp_high.run(v);
+            self.acc[0] += v * v;
+            self.acc[1] += b * b;
+            self.acc[2] += m * m;
+            self.acc[3] += h * h;
+            self.count += 1;
+            if self.count >= self.hop {
+                let k = self.count as f64;
+                let rms = self.acc.map(|x| (x / k).sqrt());
+                self.acc = [0.0; 4];
+                self.count = 0;
+                self.frame_done(rms);
+            }
+        }
+    }
+
+    fn frame_done(&mut self, rms: [f64; 4]) {
+        self.frame += 1;
+        let fps = self.fps();
+        // Normalisation : maximum glissant qui décroît de moitié en ~8 s, plancher anti-bruit.
+        let decay = 0.5f64.powf(1.0 / (8.0 * fps));
+        for i in 0..4 {
+            self.peak[i] = (self.peak[i] * decay).max(rms[i]).max(1e-4);
+            let lvl = (rms[i] / self.peak[i] * self.gain as f64).min(1.0);
+            let lvl = if self.peak[i] < 2e-3 { 0.0 } else { lvl };
+            // Attaque rapide, retombée douce.
+            let k = if lvl > self.smooth[i] { 0.6 } else { 0.12 };
+            self.smooth[i] += (lvl - self.smooth[i]) * k;
+        }
+        // Attaques : hausse du log de l'énergie (graves surtout, plus le global).
+        let lb = (1.0 + 1000.0 * rms[1]).ln();
+        let lf = (1.0 + 1000.0 * rms[0]).ln();
+        let kick = (lb - self.prev_log[0]).max(0.0);
+        let o = kick + 0.5 * (lf - self.prev_log[1]).max(0.0);
+        self.prev_log = [lb, lf];
+        let max_len = (HISTORY_S * fps) as usize;
+        for (buf, v) in [(&mut self.odf, o), (&mut self.kick_odf, kick)] {
+            buf.push_back(v);
+            if buf.len() > max_len {
+                buf.pop_front();
+            }
+        }
+        self.detect_kick(kick, fps);
+        if self.frame >= self.next_tempo {
+            self.next_tempo = self.frame + (TEMPO_EVERY_S * fps) as u64;
+            self.estimate_tempo(fps);
+        }
+        // Temps prédits par la grille (phase recalée à chaque estimation).
+        if self.bpm.is_some() && self.frame as f64 >= self.next_beat {
+            self.beats += 1;
+            self.next_beat += self.period;
+        }
+    }
+
+    /// Kick : attaque des graves nettement au-dessus de la moyenne de la dernière seconde.
+    fn detect_kick(&mut self, v: f64, fps: f64) {
+        let n = (fps as usize).min(self.kick_odf.len());
+        if n < 10 {
+            return;
+        }
+        let recent = self.kick_odf.iter().rev().take(n);
+        let (sum, sq) = recent.fold((0.0, 0.0), |(s, q), x| (s + x, q + x * x));
+        let mean = sum / n as f64;
+        let sd = (sq / n as f64 - mean * mean).max(0.0).sqrt();
+        let refractory = (0.15 * fps) as u64;
+        if v > mean + 2.0 * sd && v > 0.15 && self.frame - self.last_kick > refractory {
+            self.last_kick = self.frame;
+            self.kicks += 1;
+        }
+    }
+
+    fn estimate_tempo(&mut self, fps: f64) {
+        let n = self.odf.len();
+        if n < (3.0 * fps) as usize {
+            return;
+        }
+        // Silence (ou bruit de fond) : pas de tempo.
+        if self.peak[0] < 2e-3 {
+            self.confidence = 0.0;
+            return;
+        }
+        let x: Vec<f64> = self.odf.iter().copied().collect();
+        let mean = x.iter().sum::<f64>() / n as f64;
+        let d: Vec<f64> = x.iter().map(|v| v - mean).collect();
+        let e0: f64 = d.iter().map(|v| v * v).sum();
+        if e0 < 1e-9 {
+            self.confidence = 0.0;
+            return;
+        }
+        let acf = |lag: usize| -> f64 { (lag..n).map(|i| d[i] * d[i - lag]).sum::<f64>() / e0 };
+        let lag_min = (60.0 * fps / BPM_MAX).floor() as usize;
+        let lag_max = ((60.0 * fps / BPM_MIN).ceil() as usize).min(n - 1);
+        let mut best = (0usize, f64::MIN, 0.0);
+        let mut vals = vec![0.0; lag_max + 2];
+        for lag in lag_min.saturating_sub(1)..=lag_max + 1 {
+            if lag < n {
+                vals[lag] = acf(lag);
+            }
+        }
+        for lag in lag_min..=lag_max {
+            let bpm = 60.0 * fps / lag as f64;
+            let w = (-0.5 * ((bpm / 120.0).log2() / 1.0).powi(2)).exp();
+            // Le double de la période renforce une vraie pulsation (temps forts réguliers).
+            let two = if 2 * lag < vals.len() { vals[2 * lag].max(0.0) * 0.5 } else { 0.0 };
+            let score = (vals[lag] + two) * w;
+            if score > best.1 {
+                best = (lag, score, vals[lag]);
+            }
+        }
+        let (lag, _, peak) = best;
+        if lag == 0 || peak <= 0.05 {
+            self.confidence = (peak.max(0.0) * 2.0).min(1.0);
+            return;
+        }
+        // Interpolation parabolique autour du pic.
+        let (a, b, c) = (vals[lag - 1], vals[lag], vals[lag + 1]);
+        let den = a - 2.0 * b + c;
+        let off = if den.abs() > 1e-12 { (0.5 * (a - c) / den).clamp(-0.5, 0.5) } else { 0.0 };
+        let period = lag as f64 + off;
+        let bpm = 60.0 * fps / period;
+        self.estimates.push_back(bpm);
+        if self.estimates.len() > 6 {
+            self.estimates.pop_front();
+        }
+        let mut s: Vec<f64> = self.estimates.iter().copied().collect();
+        s.sort_by(|a, b| a.total_cmp(b));
+        let med = s[s.len() / 2];
+        // Accord des dernières estimations : tempo stable.
+        let agree = s.iter().filter(|v| (*v / med - 1.0).abs() < 0.03).count() as f64 / s.len() as f64;
+        self.confidence = (peak * 2.0).min(1.0) * agree;
+        if self.confidence < 0.25 || s.len() < 3 {
+            return;
+        }
+        self.bpm = Some((med * 10.0).round() / 10.0);
+        self.period = 60.0 * fps / med;
+        self.align_phase();
+    }
+
+    /// Phase : décalage qui aligne au mieux une grille de période `period` sur les attaques
+    /// récentes (dernières 8 périodes).
+    fn align_phase(&mut self) {
+        let n = self.odf.len();
+        let p = self.period;
+        if p < 2.0 || n < (p * 4.0) as usize {
+            return;
+        }
+        let last = n - 1;
+        let mut best = (0.0, f64::MIN);
+        let steps = p.ceil() as usize;
+        for ph in 0..steps {
+            let mut sc = 0.0;
+            for k in 0..8 {
+                let pos = last as f64 - ph as f64 - k as f64 * p;
+                if pos < 0.0 {
+                    break;
+                }
+                sc += self.odf[pos.round() as usize];
+            }
+            if sc > best.1 {
+                best = (ph as f64, sc);
+            }
+        }
+        // Le dernier temps tombe `ph` trames avant la trame courante.
+        let beat = self.frame as f64 - best.0;
+        self.beat_at = beat;
+        let mut next = beat;
+        while next <= self.frame as f64 {
+            next += p;
+        }
+        // Évite un double compte si le temps prédit vient juste d'être compté.
+        if (self.next_beat - next).abs() > p * 0.5 || self.next_beat == f64::MAX {
+            self.next_beat = next;
+        }
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        let phase = if self.period > 0.0 { ((self.frame as f64 - self.beat_at) / self.period).rem_euclid(1.0) } else { 0.0 };
+        Snapshot {
+            levels: self.smooth.map(|v| ((v * 100.0).round() / 100.0) as f32),
+            // Tempo affiché seulement s'il est encore fiable (sinon la dernière valeur resterait).
+            bpm: self.bpm.filter(|_| self.confidence >= 0.25).map(|b| b as f32),
+            confidence: ((self.confidence * 100.0).round() / 100.0) as f32,
+            phase,
+            kicks: self.kicks,
+            beats: self.beats,
+        }
+    }
+}
+
+// ——— Capture ———
+
+/// État partagé entre le thread de capture et le moteur.
+#[derive(Default)]
+struct Shared {
+    analyzer: Option<Analyzer>,
+    device: Option<String>,
+    error: Option<String>,
+}
+
+/// Entrée audio analysée en continu (thread dédié ; le flux cpal n'est pas `Send`).
+pub struct Sound {
+    shared: Arc<Mutex<Shared>>,
+    tx: mpsc::Sender<Option<SoundConfig>>,
+}
+
+/// État de la capture pour l'interface.
+#[derive(Clone, Debug, Default, Serialize, PartialEq)]
+pub struct Status {
+    /// Entrée ouverte (nom), ou None.
+    pub device: Option<String>,
+    pub error: Option<String>,
+    #[serde(flatten)]
+    pub snap: Snapshot,
+}
+
+impl Sound {
+    pub fn new() -> Self {
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        let (tx, rx) = mpsc::channel::<Option<SoundConfig>>();
+        let sh = shared.clone();
+        let _ = std::thread::Builder::new().name("audio-in".into()).spawn(move || capture_loop(rx, sh));
+        Self { shared, tx }
+    }
+
+    /// Applique les réglages (ouvre, change ou ferme l'entrée).
+    pub fn configure(&self, cfg: &SoundConfig) {
+        let _ = self.tx.send(cfg.enabled.then(|| cfg.clone()));
+        if let Some(a) = self.shared.lock().unwrap().analyzer.as_mut() {
+            a.gain = cfg.gain;
+        }
+    }
+
+    pub fn status(&self) -> Status {
+        let s = self.shared.lock().unwrap();
+        Status { device: s.device.clone(), error: s.error.clone(), snap: s.analyzer.as_ref().map(|a| a.snapshot()).unwrap_or_default() }
+    }
+
+    /// Entrées audio du système.
+    pub fn devices() -> Vec<String> {
+        let host = rodio::cpal::default_host();
+        host.input_devices().map(|ds| ds.filter_map(|d| d.name().ok()).collect()).unwrap_or_default()
+    }
+}
+
+fn capture_loop(rx: mpsc::Receiver<Option<SoundConfig>>, shared: Arc<Mutex<Shared>>) {
+    let mut stream: Option<rodio::cpal::Stream> = None;
+    let mut current: Option<SoundConfig> = None;
+    loop {
+        // Attend un changement de réglage ; réessaie l'ouverture toutes les 3 s en cas d'échec.
+        let msg = match rx.recv_timeout(Duration::from_secs(3)) {
+            Ok(m) => Some(m),
+            Err(mpsc::RecvTimeoutError::Timeout) => None,
+            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+        };
+        match msg {
+            Some(cfg) => {
+                let same_dev = cfg.as_ref().map(|c| &c.device) == current.as_ref().map(|c| &c.device) && cfg.is_some() == current.is_some();
+                current = cfg;
+                if same_dev && stream.is_some() {
+                    continue;
+                }
+                stream = None;
+            }
+            None if stream.is_some() || current.is_none() => continue,
+            None => {}
+        }
+        let Some(cfg) = current.clone() else {
+            let mut s = shared.lock().unwrap();
+            s.device = None;
+            s.error = None;
+            s.analyzer = None;
+            continue;
+        };
+        match open(&cfg, shared.clone()) {
+            Ok((st, name)) => {
+                tracing::info!("son en direct : entrée « {name} »");
+                let mut s = shared.lock().unwrap();
+                s.device = Some(name);
+                s.error = None;
+                stream = Some(st);
+            }
+            Err(e) => {
+                let mut s = shared.lock().unwrap();
+                if s.error.as_deref() != Some(e.as_str()) {
+                    tracing::warn!("son en direct : {e}");
+                }
+                s.device = None;
+                s.error = Some(e);
+            }
+        }
+    }
+}
+
+/// Ouvre l'entrée et branche l'analyse sur son flux.
+fn open(cfg: &SoundConfig, shared: Arc<Mutex<Shared>>) -> Result<(rodio::cpal::Stream, String), String> {
+    let host = rodio::cpal::default_host();
+    let dev = match &cfg.device {
+        Some(name) => host
+            .input_devices()
+            .map_err(|e| e.to_string())?
+            .find(|d| d.name().is_ok_and(|n| &n == name))
+            .ok_or_else(|| format!("entrée audio « {name} » introuvable"))?,
+        None => host.default_input_device().ok_or("aucune entrée audio (micro, entrée ligne) sur ce PC")?,
+    };
+    let name = dev.name().unwrap_or_else(|_| "entrée audio".into());
+    let conf = dev.default_input_config().map_err(|e| format!("« {name} » : {e}"))?;
+    let channels = conf.channels() as usize;
+    let sr = conf.sample_rate().0;
+    {
+        let mut s = shared.lock().unwrap();
+        let mut a = Analyzer::new(sr);
+        a.gain = cfg.gain;
+        s.analyzer = Some(a);
+    }
+    let err_shared = shared.clone();
+    let on_err = move |e: rodio::cpal::StreamError| {
+        err_shared.lock().unwrap().error = Some(format!("flux audio : {e}"));
+    };
+    // Mélange des canaux en mono, puis analyse (verrou bref, dans le fil audio).
+    fn feed<T: Copy>(data: &[T], ch: usize, to_f: impl Fn(T) -> f32, shared: &Arc<Mutex<Shared>>) {
+        let mono: Vec<f32> = data.chunks(ch.max(1)).map(|f| f.iter().map(|x| to_f(*x)).sum::<f32>() / ch.max(1) as f32).collect();
+        if let Some(a) = shared.lock().unwrap().analyzer.as_mut() {
+            a.push(&mono);
+        }
+    }
+    use rodio::cpal::SampleFormat;
+    let sc = conf.config();
+    let stream = match conf.sample_format() {
+        SampleFormat::F32 => {
+            let sh = shared.clone();
+            dev.build_input_stream(&sc, move |d: &[f32], _: &_| feed(d, channels, |x| x, &sh), on_err, None)
+        }
+        SampleFormat::I16 => {
+            let sh = shared.clone();
+            dev.build_input_stream(&sc, move |d: &[i16], _: &_| feed(d, channels, |x| x as f32 / 32768.0, &sh), on_err, None)
+        }
+        SampleFormat::U16 => {
+            let sh = shared.clone();
+            dev.build_input_stream(&sc, move |d: &[u16], _: &_| feed(d, channels, |x| (x as f32 - 32768.0) / 32768.0, &sh), on_err, None)
+        }
+        f => return Err(format!("format audio non géré : {f:?}")),
+    }
+    .map_err(|e| format!("« {name} » : {e}"))?;
+    stream.play().map_err(|e| format!("« {name} » : {e}"))?;
+    Ok((stream, name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Musique synthétique : kick (sinus grave amorti) sur chaque temps, charleston sur les
+    /// contretemps, à `bpm`, premier temps à `first` s.
+    fn track(bpm: f64, first: f64, secs: f64, sr: u32) -> Vec<f32> {
+        let n = (secs * sr as f64) as usize;
+        let beat = 60.0 / bpm;
+        (0..n)
+            .map(|i| {
+                let t = i as f64 / sr as f64;
+                let mut v = 0.0;
+                if t >= first {
+                    let tb = (t - first) % beat;
+                    v += (2.0 * std::f64::consts::PI * 60.0 * tb).sin() * (-tb * 25.0).exp() * 0.8;
+                    let th = (t - first + beat / 2.0) % beat;
+                    v += ((i * 7919 % 1000) as f64 / 500.0 - 1.0) * (-th * 120.0).exp() * 0.15;
+                }
+                v as f32
+            })
+            .collect()
+    }
+
+    #[test]
+    fn live_tempo_kick_and_phase() {
+        let sr = 44100;
+        let mut a = Analyzer::new(sr);
+        let audio = track(128.0, 0.25, 12.0, sr);
+        // Par blocs, comme un flux de carte son.
+        for chunk in audio.chunks(441) {
+            a.push(chunk);
+        }
+        let s = a.snapshot();
+        let bpm = s.bpm.expect("tempo détecté");
+        assert!((bpm - 128.0).abs() < 1.0, "tempo {bpm}");
+        assert!(s.confidence > 0.4, "confiance {}", s.confidence);
+        // Un kick par temps, à peu près (12 s à 128 BPM ≈ 25 temps).
+        assert!((20..=27).contains(&s.kicks), "kicks {}", s.kicks);
+        assert!(s.beats >= 10, "temps prédits {}", s.beats);
+        // Phase : fin du signal à 12 s ; temps à 0,25 + k × 0,46875 → dernier temps à 11,9375 s,
+        // soit (12 − 11,9375) / 0,46875 ≈ 0,13 de temps écoulé (à une trame près).
+        let expect = ((12.0f64 - 0.25) / (60.0 / 128.0)).fract();
+        let d = (s.phase - expect).abs();
+        assert!(d.min(1.0 - d) < 0.12, "phase {} attendue {expect}", s.phase);
+        // Graves forts, aigus présents.
+        assert!(s.levels[1] > 0.2 && s.levels[0] > 0.1, "niveaux {:?}", s.levels);
+    }
+
+    #[test]
+    fn silence_and_slow_tempo() {
+        let sr = 48000;
+        let mut a = Analyzer::new(sr);
+        a.push(&vec![0.0; sr as usize * 5]);
+        let s = a.snapshot();
+        assert_eq!((s.bpm, s.kicks, s.levels), (None, 0, [0.0; 4]));
+        // Tempo lent (rock, ballade).
+        let mut a = Analyzer::new(sr);
+        for c in track(82.0, 0.5, 14.0, sr).chunks(480) {
+            a.push(c);
+        }
+        let bpm = a.snapshot().bpm.expect("tempo lent détecté");
+        assert!((bpm - 82.0).abs() < 1.0, "tempo {bpm}");
+    }
+}

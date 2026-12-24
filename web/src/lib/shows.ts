@@ -16,10 +16,21 @@ export const MODE_LABEL = {
   once: 'Une fois',
 } as const;
 
-/** Nom de la scène ou du chaser visé (« ? » s'il a été supprimé). */
+/** Nom de la scène, du chaser ou de la liste de cues visé (« ? » s'il a été supprimé). */
 export function targetName(t: Target): string {
   if (t.kind === 'scene') return dmx.scenes.find((s) => s.id === t.id)?.name ?? '?';
+  if (t.kind === 'cueList') return dmx.cuelists.find((c) => c.id === t.id)?.name ?? '?';
   return dmx.chasers.find((c) => c.id === t.id)?.name ?? '?';
+}
+
+/** Cue courante d'un playback de liste : « 3/12 · Refrain » (null si ce n'est pas une liste). */
+export function cueLabel(t: Target, step: number | undefined, on: boolean): string | null {
+  if (t.kind !== 'cueList') return null;
+  const l = dmx.cuelists.find((c) => c.id === t.id);
+  if (!l) return null;
+  if (!on) return `${l.cues.length} cues · GO pour démarrer`;
+  const c = l.cues[step ?? 0];
+  return c ? `${(step ?? 0) + 1}/${l.cues.length} · ${c.name ?? sceneName(c.scene)}` : null;
 }
 
 export function sceneName(id: number): string {

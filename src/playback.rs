@@ -15,7 +15,7 @@
 //! sont réutilisés par la timeline, qui produit ses propres apports.
 
 use crate::engine::CHANNELS;
-use crate::show::{Chaser, ChaserMode, Playback, Resolved, Scene, Show, Target};
+use crate::show::{Chaser, ChaserMode, CueList, Playback, Resolved, Scene, Show, Target};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
@@ -166,8 +166,34 @@ fn advance(rt: &mut Runtime, ch: &Chaser, rng: &mut u64, now: Instant) {
 fn chaser_of<'a>(show: &'a Show, slot: usize) -> Option<&'a Chaser> {
     match show.playbacks.iter().find(|p| p.slot == slot)?.target {
         Target::Chaser(id) => show.chasers.iter().find(|c| c.id == id),
-        Target::Scene(_) => None,
+        _ => None,
     }
+}
+
+/// Liste de cues jouée par un emplacement.
+pub fn cuelist_of<'a>(show: &'a Show, slot: usize) -> Option<&'a CueList> {
+    match show.playbacks.iter().find(|p| p.slot == slot)?.target {
+        Target::CueList(id) => show.cuelists.iter().find(|c| c.id == id),
+        _ => None,
+    }
+}
+
+/// Cue suivante d'une liste après `cur` (None : fin de liste sans rebouclage).
+fn next_cue(l: &CueList, cur: usize) -> Option<usize> {
+    if cur + 1 < l.cues.len() {
+        Some(cur + 1)
+    } else if l.wrap && !l.cues.is_empty() {
+        Some(0)
+    } else {
+        None
+    }
+}
+
+/// Passe à la cue `to` (la cue quittée devient la source du fondu).
+fn goto_cue(rt: &mut Runtime, to: usize, now: Instant) {
+    rt.prev = Some(rt.step);
+    rt.step = to;
+    rt.step_start = now;
 }
 
 /// Contribution d'une scène : (adresse, valeur, canal HTP « master »).
@@ -245,8 +271,57 @@ impl Playbacks {
         }
     }
 
-    /// Pas suivant (chaser), sans attendre la fin du temps de maintien.
+    /// GO d'une liste de cues : allume la liste sur sa première cue (ou sur `cue`), sinon passe
+    /// à la cue suivante (ou à `cue`). Le niveau du playback passe à 100 % ; la transition est le
+    /// fondu de la cue d'arrivée.
+    pub fn cue_go(&mut self, show: &Show, slot: usize, cue: Option<usize>, now: Instant) {
+        let Some(l) = cuelist_of(show, slot) else { return };
+        if l.cues.is_empty() {
+            return;
+        }
+        let (rt, counter) = self.rt(slot, now);
+        if rt.target_level() <= 0.0 {
+            activate(rt, counter, now);
+            rt.step = cue.unwrap_or(0).min(l.cues.len() - 1);
+            rt.fade = None;
+            rt.level = 1.0;
+            return;
+        }
+        let to = match cue {
+            Some(c) => c.min(l.cues.len() - 1),
+            None => match next_cue(l, rt.step) {
+                Some(n) => n,
+                None => return, // dernière cue, sans rebouclage : on y reste
+            },
+        };
+        goto_cue(rt, to, now);
+    }
+
+    /// Début du pas / de la cue courante d'un emplacement (tests).
+    #[cfg(test)]
+    pub fn rt_start(&self, slot: usize) -> Instant {
+        self.rt.get(&slot).map(|r| r.step_start).unwrap_or_else(Instant::now)
+    }
+
+    /// Cue précédente d'une liste allumée.
+    pub fn cue_back(&mut self, show: &Show, slot: usize, now: Instant) {
+        if cuelist_of(show, slot).is_none() {
+            return;
+        }
+        if let Some(rt) = self.rt.get_mut(&slot).filter(|r| r.level > 0.0 && r.step > 0) {
+            let to = rt.step - 1;
+            goto_cue(rt, to, now);
+        }
+    }
+
+    /// Pas suivant (chaser), sans attendre la fin du temps de maintien ; cue suivante (liste).
     pub fn next(&mut self, show: &Show, slot: usize, now: Instant) {
+        if cuelist_of(show, slot).is_some() {
+            if self.rt.get(&slot).is_some_and(|r| r.level > 0.0) {
+                self.cue_go(show, slot, None, now);
+            }
+            return;
+        }
         let Some(ch) = chaser_of(show, slot) else { return };
         let rng = &mut self.rng;
         if let Some(rt) = self.rt.get_mut(&slot) {
@@ -280,6 +355,20 @@ impl Playbacks {
             if rt.level <= 0.0 {
                 continue;
             }
+            // Liste de cues : enchaînement automatique après délai + fondu + attente de la cue.
+            if let Some(l) = cuelist_of(show, *slot) {
+                if let Some(c) = l.cues.get(rt.step) {
+                    if let Some(f) = c.follow_ms {
+                        let wait = Duration::from_millis(c.delay_ms as u64 + c.fade_ms as u64 + f as u64);
+                        if now.duration_since(rt.step_start) >= wait {
+                            if let Some(n) = next_cue(l, rt.step) {
+                                goto_cue(rt, n, now);
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
             let Some(ch) = chaser_of(show, *slot) else { continue };
             if ch.steps.is_empty() {
                 continue;
@@ -311,6 +400,10 @@ impl Playbacks {
                 Target::Chaser(id) => {
                     let ch = show.chasers.iter().find(|c| c.id == id)?;
                     ch.steps.get(rt.step).map(|s| (*s, rt.level))
+                }
+                Target::CueList(id) => {
+                    let l = show.cuelists.iter().find(|c| c.id == id)?;
+                    l.cues.get(rt.step).map(|c| (c.scene, rt.level))
                 }
             })
             .collect()
@@ -354,6 +447,10 @@ impl Playbacks {
                 },
                 Target::Chaser(id) => match show.chasers.iter().find(|c| c.id == id) {
                     Some(c) => chaser_values(c, rt, show, resolved, id_map, now),
+                    None => continue,
+                },
+                Target::CueList(id) => match show.cuelists.iter().find(|c| c.id == id) {
+                    Some(l) => cue_values(l, rt, show, resolved, id_map, now),
                     None => continue,
                 },
             };
@@ -407,6 +504,41 @@ pub fn crossfade(prev: Vec<(usize, f32, bool)>, cur: Vec<(usize, f32, bool)>, t:
             Some((a, v, h))
         })
         .collect()
+}
+
+/// Contenu d'une cue : sa scène, ou (suivi) les scènes des cues 0 à `i` superposées, les plus
+/// récentes l'emportant canal par canal.
+fn cue_state(l: &CueList, i: usize, show: &Show, resolved: &[Resolved], id_map: &HashMap<u32, usize>) -> Vec<(usize, f32, bool)> {
+    let scene = |k: usize| l.cues.get(k).and_then(|c| show.scenes.iter().find(|s| s.id == c.scene));
+    if !l.tracking {
+        return scene(i).map(|s| contrib(s, resolved, id_map)).unwrap_or_default();
+    }
+    let mut map: BTreeMap<usize, (f32, bool)> = BTreeMap::new();
+    for k in 0..=i.min(l.cues.len().saturating_sub(1)) {
+        if let Some(s) = scene(k) {
+            for (a, v, h) in contrib(s, resolved, id_map) {
+                map.insert(a, (v, h));
+            }
+        }
+    }
+    map.into_iter().map(|(a, (v, h))| (a, v, h)).collect()
+}
+
+/// Valeurs d'une liste de cues à l'instant `now` : fondu de la cue précédente vers la courante,
+/// après le délai de la cue courante.
+fn cue_values(l: &CueList, rt: &Runtime, show: &Show, resolved: &[Resolved], id_map: &HashMap<u32, usize>, now: Instant) -> Vec<(usize, f32, bool)> {
+    let Some(c) = l.cues.get(rt.step) else { return vec![] };
+    let cur = cue_state(l, rt.step, show, resolved, id_map);
+    let elapsed = now.duration_since(rt.step_start).as_secs_f32() * 1000.0 - c.delay_ms as f32;
+    let t = if elapsed < 0.0 {
+        0.0
+    } else if c.fade_ms == 0 {
+        1.0
+    } else {
+        (elapsed / c.fade_ms as f32).min(1.0)
+    };
+    let prev = rt.prev.map(|p| cue_state(l, p, show, resolved, id_map)).unwrap_or_default();
+    crossfade(prev, cur, t)
 }
 
 /// Valeurs d'un chaser à l'instant `now`, avec fondu enchaîné entre le pas précédent et le courant.

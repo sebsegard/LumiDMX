@@ -14,7 +14,7 @@ use super::rig;
 use crate::engine::{color_targets_in, fx_eligible};
 use crate::fixture::{Attr, Capability};
 use crate::fx::{FxCategory, FxOrder, FxShape, FxSpec, MAX_PER_CATEGORY};
-use crate::show::{self, Resolved, Show, Values};
+use crate::show::{self, Preset, PresetKind, Resolved, Show, Values};
 use crate::timeline::{ClipTarget, Timeline};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -334,12 +334,16 @@ pub struct Built {
     pub values: Values,
     pub effects: Vec<FxSpec>,
     pub warnings: Vec<String>,
+    /// Presets utilisés, par fixture (`Scene::refs`).
+    pub refs: BTreeMap<u32, Vec<u32>>,
 }
 
 /// Écriture des valeurs d'une fixture.
 struct Writer<'r> {
     r: &'r Resolved,
     vals: Vec<Option<u8>>,
+    /// Presets appliqués.
+    refs: Vec<u32>,
 }
 
 impl<'r> Writer<'r> {
@@ -421,17 +425,58 @@ fn cells_sel(v: &Value, n: usize) -> Result<Vec<usize>, String> {
 }
 
 const LOOK_KEYS: &[&str] = &[
-    "target", "dimmer", "color", "cells", "position", "gobo", "gobo_rotation", "prism", "shutter", "zoom", "focus", "frost", "iris", "raw",
+    "target", "preset", "dimmer", "color", "cells", "position", "gobo", "gobo_rotation", "prism", "shutter", "zoom", "focus", "frost", "iris", "raw",
 ];
+
+/// Preset par nom (et famille, si donnée).
+pub fn find_preset<'c>(ctx: &'c Ctx, name: &str, kind: Option<PresetKind>) -> Result<&'c Preset, String> {
+    let q = norm(name);
+    let ok = |p: &&Preset| kind.is_none_or(|k| p.kind == k);
+    ctx.show.presets.iter().filter(ok).find(|p| norm(&p.name) == q).ok_or_else(|| {
+        let list: Vec<String> = ctx.show.presets.iter().filter(ok).map(|p| p.name.clone()).collect();
+        let what = if kind == Some(PresetKind::Position) { "position" } else { "preset" };
+        format!("{what} « {name} » inconnu ; enregistrés : {} (save_position ou save_preset pour en créer)", if list.is_empty() { "aucun".into() } else { list.join(", ") })
+    })
+}
+
+/// Écrit les valeurs d'un preset sur une fixture et note la référence (la scène suivra le preset).
+fn apply_preset(ctx: &Ctx, w: &mut Writer, p: &Preset, warn: &mut Warn) {
+    match ctx.show.preset_values(p, w.r.id).filter(|v| v.len() == w.vals.len()) {
+        Some(v) => {
+            for (pos, x) in v.into_iter().enumerate() {
+                if x.is_some() {
+                    w.vals[pos] = x;
+                }
+            }
+            if !w.refs.contains(&p.id) {
+                w.refs.push(p.id);
+            }
+        }
+        None => warn.add(format!("preset « {} » sans valeurs pour cette fixture (ni pour son modèle) : ignoré", p.name), w.r.id),
+    }
+}
 
 /// Applique un look à une fixture.
 fn apply_look(ctx: &Ctx, w: &mut Writer, look: &Map<String, Value>, warn: &mut Warn) -> Result<(), String> {
     let id = w.r.id;
     let num = |k: &str| look.get(k).and_then(Value::as_f64);
+    // Presets d'abord : les réglages explicites du look passent par-dessus.
+    let mut color_preset = false;
+    if let Some(p) = look.get("preset") {
+        let names: Vec<&Value> = match p {
+            Value::Array(a) => a.iter().collect(),
+            x => vec![x],
+        };
+        for n in names {
+            let pr = find_preset(ctx, n.as_str().ok_or("preset : nom ou liste de noms")?, None)?;
+            color_preset |= pr.kind == PresetKind::Color;
+            apply_preset(ctx, w, pr, warn);
+        }
+    }
     let color = look.get("color").map(parse_color).transpose()?;
     let cells = look.get("cells");
     // Dimmer : défaut 1 dès qu'une couleur est donnée (sinon la fixture resterait éteinte).
-    let dimmer = num("dimmer").or((color.is_some() || cells.is_some()).then_some(1.0)).map(|d| d.clamp(0.0, 1.0));
+    let dimmer = num("dimmer").or((color.is_some() || cells.is_some() || color_preset).then_some(1.0)).map(|d| d.clamp(0.0, 1.0));
     let has_dimmer = w.has(Attr::Dimmer);
     let rgb_mix = (w.has(Attr::Red) && w.has(Attr::Green) && w.has(Attr::Blue)) || (w.has(Attr::Cyan) && w.has(Attr::Magenta) && w.has(Attr::Yellow));
     let wheel = w.has(Attr::ColorWheel);
@@ -446,7 +491,7 @@ fn apply_look(ctx: &Ctx, w: &mut Writer, look: &Map<String, Value>, warn: &mut W
         }
     };
     let heads = w.r.heads.clone();
-    let mut colored = false;
+    let mut colored = color_preset;
     if let Some(c) = color {
         if rgb_mix || wheel {
             let c2 = scale(c, dimmer);
@@ -526,21 +571,11 @@ fn apply_look(ctx: &Ctx, w: &mut Writer, look: &Map<String, Value>, warn: &mut W
     }
     if let Some(p) = look.get("position") {
         let (pan, tilt) = match p {
-            // Position nommée, enregistrée dans le projet pour chaque fixture.
+            // Position nommée : preset de position du projet.
             Value::String(name) => {
-                let pos = ctx.show.positions.iter().find(|x| norm(&x.name) == norm(name)).ok_or_else(|| {
-                    format!(
-                        "position « {name} » inconnue ; positions enregistrées : {} (save_position pour en créer)",
-                        ctx.show.positions.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", ")
-                    )
-                })?;
-                match pos.fixtures.get(&id) {
-                    Some([pan, tilt]) => (pan.map(f64::from), tilt.map(f64::from)),
-                    None => {
-                        warn.add(format!("position « {} » non réglée pour cette fixture (ignorée)", pos.name), id);
-                        (None, None)
-                    }
-                }
+                let p = find_preset(ctx, name, Some(PresetKind::Position))?;
+                apply_preset(ctx, w, p, warn);
+                (None, None)
             }
             Value::Object(o) => {
                 let (pan, tilt) = (o.get("pan").and_then(Value::as_f64), o.get("tilt").and_then(Value::as_f64));
@@ -732,7 +767,7 @@ pub fn build_scene(ctx: &Ctx, looks: &[Value], effects: &[Value]) -> Result<Buil
             let wi = match writers.iter().position(|w| w.r.id == id) {
                 Some(p) => p,
                 None => {
-                    writers.push(Writer { r, vals: vec![None; r.channels.len()] });
+                    writers.push(Writer { r, vals: vec![None; r.channels.len()], refs: vec![] });
                     writers.len() - 1
                 }
             };
@@ -795,11 +830,31 @@ pub fn build_scene(ctx: &Ctx, looks: &[Value], effects: &[Value]) -> Result<Buil
         specs.push(FxSpec { shape, fixtures: ok, params: p });
     }
     warn.finish(ctx, &mut warnings);
-    let values: Values = writers.into_iter().filter(|w| w.vals.iter().any(Option::is_some)).map(|w| (w.r.id, w.vals)).collect();
+    let writers: Vec<Writer> = writers.into_iter().filter(|w| w.vals.iter().any(Option::is_some)).collect();
+    let refs = writers.iter().filter(|w| !w.refs.is_empty()).map(|w| (w.r.id, w.refs.clone())).collect();
+    let values: Values = writers.into_iter().map(|w| (w.r.id, w.vals)).collect();
     if values.is_empty() && specs.is_empty() {
         return Err("la scène serait vide : aucun look n'a produit de valeur".into());
     }
-    Ok(Built { values, effects: specs, warnings })
+    Ok(Built { values, effects: specs, warnings, refs })
+}
+
+/// Valeurs d'un preset à partir d'un look (cible + réglages), limitées à sa famille.
+pub fn build_preset(ctx: &Ctx, look: &Value, kind: PresetKind) -> Result<(Values, Vec<String>), String> {
+    let built = build_scene(ctx, std::slice::from_ref(look), &[])?;
+    let values: Values = built
+        .values
+        .into_iter()
+        .filter_map(|(id, v)| {
+            let r = ctx.res(id)?;
+            let f: Vec<Option<u8>> = r.channels.iter().zip(v).map(|(c, x)| if PresetKind::of(c.attr) == Some(kind) { x } else { None }).collect();
+            f.iter().any(Option::is_some).then_some((id, f))
+        })
+        .collect();
+    if values.is_empty() {
+        return Err(format!("aucune valeur de la famille {kind:?} dans ce look (ex. couleur : color ou cells ; position : position ; faisceau : gobo, prism, zoom…)"));
+    }
+    Ok((values, built.warnings))
 }
 
 // ——— Description lisible ———
@@ -1001,8 +1056,18 @@ fn describe_effects(ctx: &Ctx, effects: &[FxSpec]) -> Vec<Value> {
 }
 
 /// Description lisible d'une scène (valeurs et effets).
-pub fn describe_scene(ctx: &Ctx, values: &Values, effects: &[FxSpec]) -> Value {
-    let items: Vec<(u32, Map<String, Value>)> = values.iter().filter_map(|(id, v)| ctx.res(*id).map(|r| (*id, describe_fixture(ctx, r, v, false)))).collect();
+pub fn describe_scene(ctx: &Ctx, values: &Values, effects: &[FxSpec], refs: &BTreeMap<u32, Vec<u32>>) -> Value {
+    let items: Vec<(u32, Map<String, Value>)> = values
+        .iter()
+        .filter_map(|(id, v)| {
+            let mut d = describe_fixture(ctx, ctx.res(*id)?, v, false);
+            let names: Vec<String> = refs.get(id).into_iter().flatten().filter_map(|p| ctx.show.presets.iter().find(|x| x.id == *p).map(|x| x.name.clone())).collect();
+            if !names.is_empty() {
+                d.insert("presets".into(), json!(names));
+            }
+            Some((*id, d))
+        })
+        .collect();
     json!({ "looks": group_descriptions(ctx, items), "effects": describe_effects(ctx, effects) })
 }
 

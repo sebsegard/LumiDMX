@@ -15,6 +15,7 @@
   import { recordScene, nothingToRecord, groupActive, toggleGroup } from './shows';
   import ColorWheel from './ColorWheel.svelte';
   import ZoneEditor from './ZoneEditor.svelte';
+  import PresetBar from './PresetBar.svelte';
 
   let zoneEdit = $state(false);
   let posIds = $derived(dmx.patch.filter((f) => dmx.selection.includes(f.id) && (has(f, 'pan') || has(f, 'tilt'))).map((f) => f.id));
@@ -78,7 +79,8 @@
   });
 
   const SWATCHES: [string, number, number, number][] = [
-    ['Rouge', 255, 0, 0], ['Orange', 255, 110, 0], ['Jaune', 255, 220, 0], ['Vert', 0, 255, 0],
+    // Ambre : la LED ambre des fixtures qui en ont une (moteur, color_targets_in), sinon le mélange RGB.
+    ['Rouge', 255, 0, 0], ['Orange', 255, 110, 0], ['Ambre', 255, 170, 0], ['Jaune', 255, 220, 0], ['Vert', 0, 255, 0],
     ['Cyan', 0, 255, 255], ['Bleu', 0, 0, 255], ['Violet', 130, 0, 255], ['Magenta', 255, 0, 255],
     ['Rose', 255, 70, 140], ['Blanc', 255, 255, 255],
   ];
@@ -159,6 +161,7 @@
       {#if dimF}
         <div class="panel narrow">
           <h3>Intensité</h3>
+          <PresetBar kind="intensity" />
           <div class="fh">
             <Fader
               value={value(dimF, 'dimmer')}
@@ -177,6 +180,7 @@
       {#if colorF}
         <div class="panel">
           <h3>Couleur{cells ? ` · cellule${cells.length > 1 ? 's' : ''} ${cells.map((k) => k + 1).join(', ')}` : ''}</h3>
+          <PresetBar kind="color" />
           {#if cellF}
             <div class="cells">
               <span class="clbl">Cellules</span>
@@ -241,6 +245,7 @@
       {#if posF}
         <div class="panel">
           <h3>Position</h3>
+          <PresetBar kind="position" />
           {#if zoneEdit}
             <ZoneEditor
               ids={posIds}
@@ -289,6 +294,7 @@
       {#if first && others.length}
         <div class="panel grow">
           <h3>Canaux — {first.model} <small>({first.mode})</small></h3>
+          <div class="beamp"><span class="plbl">Faisceau</span><PresetBar kind="beam" /></div>
           <div class="others">
             {#each others as { c, p, v, cap } (p)}
               <div class="other">
@@ -480,6 +486,15 @@
   }
   h3 small {
     font-weight: 400;
+  }
+  .beamp {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .plbl {
+    font-size: 12px;
+    color: var(--muted);
   }
   .fh {
     height: 220px;

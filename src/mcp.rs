@@ -156,6 +156,19 @@ fn tools() -> Value {
               "required": ["timeline"]
           },
           "annotations": write(true, false) },
+        { "name": "save_cuelist", "title": "Liste de cues",
+          "description": "Crée ou remplace une liste de cues (conduite pas à pas, pour un spectacle mené au GO plutôt que calé sur une musique) : chaque cue joue une scène avec un fondu depuis la précédente, un délai, et éventuellement un enchaînement automatique. tracking : ce qu'une cue ne règle pas garde la valeur des cues précédentes. Jouée depuis un playback (vue Live) : chaque GO passe à la cue suivante.",
+          "inputSchema": { "type": "object", "properties": {
+              "name": { "type": "string" }, "folder": { "type": "string" }, "id": { "type": "integer" },
+              "tracking": { "type": "boolean" }, "wrap": { "type": "boolean", "description": "Après la dernière cue, repartir de la première." },
+              "cues": { "type": "array", "items": { "type": "object", "properties": {
+                  "scene": { "type": ["integer", "string"] }, "name": { "type": "string" },
+                  "fade": { "type": "number", "description": "Fondu (s) depuis la cue précédente." },
+                  "delay": { "type": "number", "description": "Attente (s) avant le fondu, après le GO." },
+                  "follow": { "type": "number", "description": "Enchaînement automatique (s après la fin du fondu) ; absent : attend le GO." } },
+                  "required": ["scene"] } },
+              "dry_run": dry() }, "required": ["name", "cues"] },
+          "annotations": write(false, true) },
         { "name": "set_setlist", "title": "Enchaînement",
           "description": "Remplace l'enchaînement des morceaux (timelines jouées à la suite).",
           "inputSchema": {
@@ -174,7 +187,7 @@ fn tools() -> Value {
           "inputSchema": {
               "type": "object",
               "properties": {
-                  "kind": { "type": "string", "enum": ["scene", "chaser", "timeline", "folder", "group", "position", "fixture"], "description": "fixture : dé-patche (retirée aussi des groupes, scènes et positions)." },
+                  "kind": { "type": "string", "enum": ["scene", "chaser", "timeline", "folder", "group", "preset", "position", "fixture"], "description": "fixture : dé-patche (retirée aussi des groupes, scènes et positions)." },
                   "items": { "type": "array", "items": { "type": ["integer", "string"] }, "description": "Ids ou noms (chemins pour les dossiers)." },
                   "dry_run": dry()
               },
@@ -260,6 +273,18 @@ fn tools() -> Value {
               "tilt": { "type": ["number", "array", "null"] },
               "dry_run": dry() }, "required": ["name", "fixtures"] },
           "annotations": write(false, true) },
+        { "name": "save_preset", "title": "Preset",
+          "description": "Crée ou complète un preset (palette) : couleur, position, faisceau ou intensité, à partir d'un look (mêmes réglages que save_scene : color, cells, position, gobo, prism, zoom, dimmer…), limité à sa famille. Enregistré sur une fixture, il vaut aussi pour les fixtures du même modèle et du même mode. Les scènes qui l'utilisent (\"preset\" dans un look) sont mises à jour quand on le modifie : idéal pour les couleurs d'un morceau et les positions d'une salle.",
+          "inputSchema": { "type": "object", "properties": {
+              "name": { "type": "string" },
+              "kind": { "type": "string", "enum": ["color", "position", "beam", "intensity"] },
+              "fixtures": { "type": ["string", "integer", "array"], "description": "Cible (groupe, fixture, rôle, liste)." },
+              "dimmer": { "type": "number" }, "color": { "type": ["string", "object"] }, "cells": { "type": "array" },
+              "position": { "type": "object" }, "gobo": { "type": ["string", "object"] }, "gobo_rotation": { "type": "number" },
+              "prism": { "type": ["boolean", "string"] }, "shutter": { "type": ["string", "number", "object"] },
+              "zoom": { "type": "number" }, "focus": { "type": "number" }, "frost": { "type": "number" }, "iris": { "type": "number" },
+              "dry_run": dry() }, "required": ["name", "kind", "fixtures"] },
+          "annotations": write(false, true) },
         { "name": "undo", "title": "Annuler",
           "description": "Revient à l'état d'avant les dernières modifications faites par l'IA (30 points de retour, depuis le démarrage du moteur). Refusé si le projet a été modifié depuis dans l'interface, sauf force: true (avec l'accord de l'utilisateur).",
           "inputSchema": {
@@ -316,11 +341,12 @@ fn look_schema() -> Value {
         "type": "object",
         "properties": {
             "target": { "type": ["string", "integer", "array"], "description": "Groupe, fixture, rôle (« lyre spot », « PAR / wash fixe »…), id, « tout », ou liste." },
+            "preset": { "type": ["string", "array"], "description": "Preset(s) du projet par nom (get_rig), appliqués d'abord ; les autres réglages du look passent par-dessus. La scène suivra les modifications du preset." },
             "dimmer": { "type": "number", "minimum": 0, "maximum": 1, "description": "Intensité (défaut 1 si une couleur est donnée). Fixtures sans dimmer : dose les émetteurs." },
             "color": color,
             "cells": { "type": "array", "description": "Fixtures à cellules : [{cells, color}] ; cells = toutes, paires, impaires, gauche, droite, centre, bords, liste [1, 3…] ou {from, to} (cellules numérotées à partir de 1).",
                        "items": { "type": "object", "properties": { "cells": {}, "color": color } } },
-            "position": { "type": "object", "description": "Fractions 0..1 de la zone de sécurité de chaque fixture (sens selon l'accrochage).", "properties": { "pan": unit, "tilt": unit } },
+            "position": { "type": ["object", "string"], "description": "{pan, tilt} en fractions 0..1 de la zone de sécurité de chaque fixture (sens selon l'accrochage), ou nom d'une position enregistrée (save_position).", "properties": { "pan": unit, "tilt": unit } },
             "gobo": { "type": ["string", "object"], "description": "Nom de l'emplacement (get_rig), ou {wheel: nom du canal ou numéro, slot}." },
             "gobo_rotation": { "type": "number", "minimum": -1, "maximum": 1, "description": "Vitesse : > 0 sens horaire, < 0 anti-horaire, 0 arrêt." },
             "prism": { "type": ["boolean", "string"] },
@@ -481,7 +507,7 @@ async fn call_tool(ai: Arc<Ai>, name: &str, args: Value) -> Result<Value, String
         "search_fixtures" => ai.search_fixtures(&args),
         "get_fixture_def" => ai.get_fixture_def(&args),
         "save_scene" | "save_timeline" | "set_clips" | "set_setlist" | "delete_items" | "undo" | "preview" | "transport" | "patch_fixtures" | "save_group" | "set_zone"
-        | "save_position" | "save_fixture_def" => {
+        | "save_position" | "save_preset" | "save_fixture_def" | "save_cuelist" => {
             let name = name.to_string();
             tokio::task::spawn_blocking(move || match name.as_str() {
                 "save_fixture_def" => ai.save_fixture_def(&args),
@@ -489,6 +515,8 @@ async fn call_tool(ai: Arc<Ai>, name: &str, args: Value) -> Result<Value, String
                 "save_group" => ai.save_group(&args),
                 "set_zone" => ai.set_zone(&args),
                 "save_position" => ai.save_position(&args),
+                "save_preset" => ai.save_preset(&args),
+                "save_cuelist" => ai.save_cuelist(&args),
                 "save_scene" => ai.save_scene(&args),
                 "save_timeline" => ai.save_timeline(&args),
                 "set_clips" => ai.set_clips(&args),
@@ -743,7 +771,7 @@ mod tests {
     fn tool_schemas() {
         let t = tools();
         let names: Vec<&str> = t.as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
-        assert_eq!(names.len(), 23);
+        assert_eq!(names.len(), 25);
         assert!(names.contains(&"save_scene") && names.contains(&"undo"));
         let mut uniq = names.clone();
         uniq.sort_unstable();

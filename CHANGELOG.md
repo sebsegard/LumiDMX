@@ -1,0 +1,66 @@
+# Historique des versions
+
+Les nouveautés de LumiDMX, de la plus récente à la plus ancienne. Le [README](README.md) donne
+la synthèse des fonctions ; ce fichier détaille ce qui change d'une version à l'autre.
+
+## 0.2.0 (24 décembre 2026)
+
+### Programmer
+- Couleur **Ambre** dans le nuancier : elle allume la vraie LED ambre des fixtures qui en ont une
+  (les autres émetteurs éteints), et le mélange RGB équivalent sur les autres.
+
+### Presets (palettes)
+- Presets de **couleur, position, faisceau et intensité**, dans les panneaux du Programmer (et de
+  la télécommande) : toucher un preset l'applique aux fixtures sélectionnées, « + » en enregistre
+  un depuis le programmer.
+- Un preset enregistré sur une fixture vaut pour toutes les fixtures **du même modèle et du même
+  mode** (un « rouge » fait sur un PAR sert à tous les PAR identiques).
+- Les scènes **suivent leurs presets** : corriger un preset (⟳ en mode édition) met à jour toutes
+  les scènes qui l'utilisent. Une retouche à la main dans le programmer rompt le lien pour cette
+  fixture.
+
+### Son en direct
+- Entrée audio (micro, entrée ligne, sortie de la table) analysée en temps réel : **niveau,
+  graves, médiums, aigus**, coups de **grosse caisse**, **tempo** et position dans le temps.
+- **Suivre le tempo** : les effets se calent sur la musique jouée (sauf pendant une timeline qui
+  a son propre tempo).
+- Les bandes, le kick et le temps forment un contrôleur virtuel « Son (entrée audio) », affectable
+  aux mêmes actions que le MIDI (onglet MIDI, panneau « Son en direct ») : un master de groupe qui
+  suit les graves, le Blinder sur chaque kick, le pas suivant d'un chaser sur chaque temps…
+- Réglages propres au PC (`data/sound.json`) : entrée, sensibilité, suivi du tempo.
+
+### Listes de cues (conduites)
+- Une liste de cues joue des scènes **pas à pas** : chaque GO de son playback passe à la cue
+  suivante (la première l'allume), avec pour chaque cue un **fondu**, un **délai** et, au choix,
+  un **enchaînement automatique**.
+- Option **suivi (tracking)** : ce qu'une cue ne règle pas garde la valeur laissée par les cues
+  précédentes. Option **rebouclage** après la dernière cue.
+- Éditeur dans l'onglet Scènes, cue courante affichée sur les playbacks (Live, télécommande),
+  bouton ◀ (cue précédente), actions MIDI et clavier (GO, cue précédente).
+
+### Pilotage par une IA (serveur MCP)
+- Serveur **MCP** intégré : un assistant IA (Claude, ChatGPT, Gemini, Copilot…) lit et modifie le
+  projet sans rien supposer du matériel (tout se déduit du patch). 25 outils : analyse d'une
+  musique, scènes à partir de « looks » génériques, presets et positions, timelines en mesures et
+  temps, listes de cues, patch et définitions de fixtures, aperçu, lecture.
+- Essai (`dry_run`), retour arrière (`undo`), et **mode spectacle** (onglet Projet) qui interdit
+  toute modification par l'IA. Guides de style et d'effets, prompts tout prêts.
+- Détails : [docs/MCP.md](docs/MCP.md).
+
+### Bouton Reset
+- Dans le bandeau et sur la télécommande (deux appuis) : arrête playbacks, programmer, effets,
+  boutons rapides, timeline, faders, masters et blackout, puis joue la **scène de départ** choisie
+  dans l'onglet Projet. Aussi en action MIDI et clavier.
+
+### Corrections
+- Le moteur (sortie DMX comprise) ne se fige plus quand la carte son disparaît pendant la lecture
+  d'une timeline.
+
+## 0.1.1
+- Installateurs : Windows (assistant d'installation), Linux (`.deb`), macOS (`.dmg` universel).
+
+## 0.1.0
+- Première version publique : patch et bibliothèque (QLC+, Open Fixture Library), programmer,
+  scènes, chasers, playbacks, effets au tempo, boutons Strobe / Magic / Blinder, timelines sur une
+  musique et enchaînement, MIDI et clavier, Open DMX et Art-Net (8 univers), télécommande
+  tactile, visualiseur 3D.

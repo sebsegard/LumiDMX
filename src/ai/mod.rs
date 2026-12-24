@@ -17,7 +17,7 @@ pub mod rig;
 
 use crate::engine::{Command, Engine, Event};
 use crate::fixture::Library;
-use crate::show::{folder_path, NamedPosition, QuickKind, Show};
+use crate::show::{folder_path, PresetKind, QuickKind, Show};
 use crate::timeline::{Clip, ClipTarget, Setlist, TimelinePatch, MAX_LANES};
 use compose::{find_timeline, norm, Ctx};
 use serde_json::{json, Value};
@@ -165,8 +165,8 @@ impl Ai {
                 _ => {}
             }
         }
-        let positions = self.engine.read_show(|s, _| s.positions.clone());
-        rig::describe(&fixtures, &groups, universes, &positions)
+        let presets = self.engine.read_show(|s, _| s.presets.clone());
+        rig::describe(&fixtures, &groups, universes, &presets)
     }
 
     /// Contenu du projet : dossiers, scènes, chasers, timelines, enchaînement.
@@ -188,6 +188,12 @@ impl Ai {
                     v["chasers"] = json!(chasers
                         .iter()
                         .map(|c| json!({ "id": c.id, "name": c.name, "folder": c.folder, "steps": c.steps, "hold_ms": c.hold_ms, "fade_ms": c.fade_ms }))
+                        .collect::<Vec<_>>());
+                }
+                Event::CueLists { cuelists } => {
+                    v["cuelists"] = json!(cuelists
+                        .iter()
+                        .map(|l| json!({ "id": l.id, "name": l.name, "folder": l.folder, "cues": l.cues.len(), "tracking": l.tracking, "wrap": l.wrap }))
                         .collect::<Vec<_>>());
                 }
                 Event::Timelines { timelines: t } => timelines = t,
@@ -273,7 +279,7 @@ impl Ai {
             let ctx = Ctx::new(show, res);
             let id = ctx.scene(a.get("scene").ok_or("paramètre « scene » manquant")?)?;
             let s = show.scenes.iter().find(|s| s.id == id).expect("scène trouvée");
-            Ok(json!({ "id": s.id, "name": s.name, "folder": s.folder, "content": compose::describe_scene(&ctx, &s.values, &s.effects) }))
+            Ok(json!({ "id": s.id, "name": s.name, "folder": s.folder, "content": compose::describe_scene(&ctx, &s.values, &s.effects, &s.refs) }))
         })
     }
 
@@ -332,7 +338,7 @@ impl Ai {
         self.edit(a, label, |show, res| {
             let ctx = Ctx::new(show, res);
             let built = compose::build_scene(&ctx, looks, effects)?;
-            let content = compose::describe_scene(&ctx, &built.values, &built.effects);
+            let content = compose::describe_scene(&ctx, &built.values, &built.effects, &built.refs);
             let existing = match a.get("id") {
                 Some(v) => Some(ctx.scene(v)?),
                 None => {
@@ -345,10 +351,10 @@ impl Ai {
             }
             drop(ctx);
             let id = show.scene_record(existing, name.clone(), built.values, folder.clone(), Some(built.effects))?;
-            if let Some(f) = &folder {
-                let f = folder_path(f)?;
-                if let Some(s) = show.scenes.iter_mut().find(|s| s.id == id) {
-                    s.folder = f;
+            if let Some(s) = show.scenes.iter_mut().find(|s| s.id == id) {
+                s.refs = built.refs;
+                if let Some(f) = &folder {
+                    s.folder = folder_path(f)?;
                 }
             }
             let mut out = json!({ "scene": id, "action": if existing.is_some() { "remplacée" } else { "créée" }, "content": content });
@@ -488,6 +494,34 @@ impl Ai {
         })
     }
 
+    /// Crée ou remplace une liste de cues (même nom dans le même dossier, ou id donné).
+    pub fn save_cuelist(&self, a: &Value) -> Result<Value, String> {
+        let name = text(a, "name").ok_or("paramètre « name » manquant")?;
+        let folder = text(a, "folder");
+        self.edit(a, format!("save_cuelist « {name} »"), |show, res| {
+            let ctx = Ctx::new(show, res);
+            let secs = |c: &Value, k: &str| c.get(k).and_then(Value::as_f64).map(|s| (s.max(0.0) * 1000.0).round() as u32);
+            let mut cues = Vec::new();
+            for (i, c) in list(a, "cues").iter().enumerate() {
+                let scene = ctx.scene(c.get("scene").ok_or(format!("cue {} : « scene » manquant", i + 1))?).map_err(|e| format!("cue {} : {e}", i + 1))?;
+                cues.push(crate::show::Cue { scene, name: text(c, "name"), fade_ms: secs(c, "fade").unwrap_or(0), delay_ms: secs(c, "delay").unwrap_or(0), follow_ms: secs(c, "follow") });
+            }
+            if cues.is_empty() {
+                return Err("« cues » vide".into());
+            }
+            let f = folder_path(folder.as_deref().unwrap_or(""))?;
+            let existing = match a.get("id").and_then(Value::as_u64) {
+                Some(id) => Some(id as u32),
+                None => show.cuelists.iter().find(|l| norm(&l.name) == norm(&name) && l.folder == f).map(|l| l.id),
+            };
+            drop(ctx);
+            let n = cues.len();
+            let id = show.cuelist_save(existing, name.clone(), cues, flag(a, "tracking"), flag(a, "wrap"), folder.clone())?;
+            Ok(json!({ "cuelist": id, "action": if existing.is_some() { "remplacée" } else { "créée" }, "cues": n,
+                       "note": "à jouer depuis un playback (vue Live) : chaque GO passe à la cue suivante" }))
+        })
+    }
+
     /// Enchaînement des timelines.
     pub fn set_setlist(&self, a: &Value) -> Result<Value, String> {
         self.edit(a, "set_setlist".into(), |show, _| {
@@ -542,17 +576,23 @@ impl Ai {
                         done.push(show.groups.iter().find(|x| x.id == g).map(|x| x.name.clone()).unwrap_or_default());
                         show.group_delete(g);
                     }
-                    "position" => {
-                        let q = norm(it.as_str().ok_or("position : nom attendu")?);
-                        let i = show.positions.iter().position(|p| norm(&p.name) == q).ok_or(format!("position « {q} » introuvable"))?;
-                        done.push(show.positions.remove(i).name);
+                    "position" | "preset" => {
+                        let id = match it.as_u64() {
+                            Some(id) => show.presets.iter().find(|p| p.id == id as u32).map(|p| p.id).ok_or(format!("preset {id} introuvable"))?,
+                            None => {
+                                let q = norm(it.as_str().ok_or("preset : nom ou id attendu")?);
+                                show.presets.iter().find(|p| norm(&p.name) == q).map(|p| p.id).ok_or(format!("preset « {q} » introuvable"))?
+                            }
+                        };
+                        done.push(show.presets.iter().find(|p| p.id == id).map(|p| p.name.clone()).unwrap_or_default());
+                        show.preset_delete(id);
                     }
                     "fixture" => {
                         let ids = Ctx::new(show, res).targets(it)?;
                         done.extend(show.fixtures.iter().filter(|f| ids.contains(&f.id)).map(|f| f.name.clone()));
                         show.remove(&ids);
                     }
-                    k => return Err(format!("kind « {k} » : scene, chaser, timeline, folder, group, position ou fixture")),
+                    k => return Err(format!("kind « {k} » : scene, chaser, timeline, folder, group, preset (ou position) ou fixture")),
                 }
             }
             let mut out = json!({ "deleted": done });
@@ -825,30 +865,84 @@ impl Ai {
         };
         self.edit(a, format!("save_position « {name} »"), |show, res| {
             let ids = Ctx::new(show, res).targets(a.get("fixtures").ok_or("paramètre « fixtures » manquant")?)?;
+            let existing = show.presets.iter().find(|p| p.kind == PresetKind::Position && norm(&p.name) == norm(&name)).cloned();
             let n = ids.len();
-            let mut vals = Vec::new();
+            let mut values = crate::show::Values::new();
+            let mut skipped = Vec::new();
             for (i, id) in ids.iter().enumerate() {
-                vals.push((*id, [axis("pan", i, n)?, axis("tilt", i, n)?]));
-            }
-            let idx = match show.positions.iter().position(|p| norm(&p.name) == norm(&name)) {
-                Some(i) => i,
-                None => {
-                    show.positions.push(NamedPosition { name: name.clone(), fixtures: Default::default() });
-                    show.positions.len() - 1
+                let Some(r) = res.iter().find(|r| r.id == *id) else { continue };
+                if !r.channels.iter().any(|c| matches!(c.attr, crate::fixture::Attr::Pan | crate::fixture::Attr::Tilt)) {
+                    skipped.push(show.fixtures.iter().find(|f| f.id == *id).map(|f| f.name.clone()).unwrap_or_default());
+                    continue;
                 }
-            };
-            let p = &mut show.positions[idx];
-            for (id, [pan, tilt]) in vals {
-                let old = p.fixtures.get(&id).copied().unwrap_or([None, None]);
-                p.fixtures.insert(id, [pan.or(old[0]), tilt.or(old[1])]);
+                // Complète la position existante de cette fixture (un seul axe peut changer).
+                let mut v = existing.as_ref().and_then(|p| p.values.get(id).cloned()).filter(|v| v.len() == r.channels.len()).unwrap_or_else(|| vec![None; r.channels.len()]);
+                for (attr, x) in [(crate::fixture::Attr::Pan, axis("pan", i, n)?), (crate::fixture::Attr::Tilt, axis("tilt", i, n)?)] {
+                    let Some(x) = x else { continue };
+                    let v16 = (x as f64 * 65535.0).round() as u16;
+                    for (pos, c) in r.channels.iter().enumerate() {
+                        if c.attr == attr {
+                            v[pos] = Some(if c.fine { (v16 & 0xff) as u8 } else { (v16 >> 8) as u8 });
+                        }
+                    }
+                }
+                values.insert(*id, v);
             }
-            let p = show.positions[idx].clone();
+            let id = show.preset_record(existing.map(|p| p.id), Some(name.clone()), PresetKind::Position, values)?;
+            let p = show.presets.iter().find(|p| p.id == id).expect("preset enregistré").clone();
             let list: Vec<Value> = p
-                .fixtures
+                .values
                 .iter()
-                .map(|(id, [pan, tilt])| json!({ "fixture": show.fixtures.iter().find(|f| f.id == *id).map(|f| f.name.clone()), "pan": pan.map(|v| r3(v as f64)), "tilt": tilt.map(|v| r3(v as f64)) }))
+                .filter_map(|(fid, v)| {
+                    let r = res.iter().find(|r| r.id == *fid)?;
+                    let get = |attr| {
+                        let hi = r.channels.iter().position(|c| c.attr == attr && !c.fine).and_then(|p| v[p])? as f64;
+                        let lo = r.channels.iter().position(|c| c.attr == attr && c.fine).and_then(|p| v[p]).unwrap_or(0) as f64;
+                        Some(r3((hi * 256.0 + lo) / 65535.0))
+                    };
+                    Some(json!({ "fixture": show.fixtures.iter().find(|f| f.id == *fid).map(|f| f.name.clone()), "pan": get(crate::fixture::Attr::Pan), "tilt": get(crate::fixture::Attr::Tilt) }))
+                })
                 .collect();
-            Ok(json!({ "position": p.name, "fixtures": list, "note": format!("utilisable dans save_scene : \"position\": \"{}\"", p.name) }))
+            let mut out = json!({ "position": p.name, "preset": p.id, "fixtures": list, "note": format!("preset de position, utilisable dans save_scene : \"position\": \"{}\" ; le modifier met à jour les scènes qui l'utilisent", p.name) });
+            if !skipped.is_empty() {
+                out["warnings"] = json!([format!("sans pan / tilt, ignorées : {}", skipped.join(", "))]);
+            }
+            Ok(out)
+        })
+    }
+
+    /// Crée ou complète un preset (couleur, position, faisceau, intensité) à partir d'un look.
+    pub fn save_preset(&self, a: &Value) -> Result<Value, String> {
+        let name = text(a, "name").ok_or("paramètre « name » manquant")?;
+        let kind: PresetKind = match text(a, "kind").map(|k| norm(&k)).as_deref() {
+            Some("color" | "couleur") => PresetKind::Color,
+            Some("position") => PresetKind::Position,
+            Some("beam" | "faisceau") => PresetKind::Beam,
+            Some("intensity" | "intensite") => PresetKind::Intensity,
+            _ => return Err("paramètre « kind » : color, position, beam ou intensity".into()),
+        };
+        let mut look = a.clone();
+        if let Some(o) = look.as_object_mut() {
+            for k in ["name", "kind", "dry_run"] {
+                o.remove(k);
+            }
+            let t = o.remove("fixtures").ok_or("paramètre « fixtures » manquant")?;
+            o.insert("target".into(), t);
+        }
+        self.edit(a, format!("save_preset « {name} »"), |show, res| {
+            let ctx = Ctx::new(show, res);
+            let (values, warnings) = compose::build_preset(&ctx, &look, kind)?;
+            let existing = show.presets.iter().find(|p| p.kind == kind && norm(&p.name) == norm(&name)).map(|p| p.id);
+            let content = compose::describe_scene(&ctx, &values, &[], &Default::default());
+            drop(ctx);
+            let id = show.preset_record(existing, Some(name.clone()), kind, values)?;
+            let used = show.scenes.iter().filter(|s| s.refs.values().any(|r| r.contains(&id))).count();
+            let mut out = json!({ "preset": id, "name": name, "kind": kind, "action": if existing.is_some() { "complété" } else { "créé" }, "content": content,
+                                  "note": format!("utilisable dans save_scene : \"preset\": \"{name}\" ; scènes qui l'utilisent (mises à jour) : {used}") });
+            if !warnings.is_empty() {
+                out["warnings"] = json!(warnings);
+            }
+            Ok(out)
         })
     }
 
@@ -1066,6 +1160,12 @@ mod tests {
         assert!(ai.undo(&json!({})).unwrap_err().contains("force"));
         assert!(ai.undo(&json!({ "force": true })).is_ok());
 
+        // Liste de cues.
+        let c = ai.save_cuelist(&json!({ "name": "Acte", "tracking": true, "cues": [ { "scene": "Bleu", "fade": 1.5, "follow": 2 } ] })).unwrap();
+        assert_eq!((c["action"].as_str(), c["cues"].as_u64()), (Some("créée"), Some(1)));
+        assert_eq!(e.read_show(|s, _| s.cuelists[0].cues[0].fade_ms), 1500);
+        assert_eq!(ai.show()["cuelists"][0]["name"], "Acte");
+
         // Enchaînement et suppression.
         assert_eq!(ai.set_setlist(&json!({ "items": ["Morceau"] })).unwrap()["items"][0], "Morceau");
         assert_eq!(ai.delete_items(&json!({ "kind": "scene", "items": ["Bleu"] })).unwrap()["deleted"][0], "Bleu");
@@ -1111,15 +1211,29 @@ mod tests {
         let pos = ai.save_position(&json!({ "name": "Public", "fixtures": ["Spot 1", "Spot 2"], "pan": [0.4, 0.6], "tilt": 0.2 })).unwrap();
         assert_eq!(pos["fixtures"][1]["pan"], 0.6);
         let r = ai.save_scene(&json!({ "name": "Face", "looks": [ { "target": "tout", "dimmer": 1, "position": "public" } ] })).unwrap();
-        assert!(r["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("non réglée")), "{r}");
+        assert!(r["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("sans valeurs")), "{r}");
         let spot2 = scene_vals(&e, "Face", ids[2]);
         assert_eq!((spot2[0], spot2[2]), (Some(153), Some(51))); // pan 0,6 / tilt 0,2
         assert!(ai.save_scene(&json!({ "name": "X", "looks": [ { "target": "tout", "position": "plafond" } ] })).unwrap_err().contains("Public"));
-        assert_eq!(ai.rig().positions[0].fixtures.len(), 2);
+        assert_eq!(ai.rig().presets[0].fixtures.len(), 2);
+        // La position change : la scène suit (preset référencé).
+        ai.save_position(&json!({ "name": "Public", "fixtures": "Spot 2", "tilt": 0.4 })).unwrap();
+        let spot2 = scene_vals(&e, "Face", ids[2]);
+        assert_eq!((spot2[0], spot2[2]), (Some(153), Some(102)));
 
-        // Suppression d'une fixture : retirée des positions et des scènes.
+        // Preset de couleur : enregistré sur un PAR, appliqué par son nom, propagé.
+        ai.save_preset(&json!({ "name": "Ambre", "kind": "couleur", "fixtures": "PAR", "color": "ambre" })).unwrap();
+        ai.save_scene(&json!({ "name": "Chaud", "looks": [ { "target": "PAR", "preset": "Ambre" } ] })).unwrap();
+        let par = scene_vals(&e, "Chaud", ids[0]);
+        assert_eq!((par[0], par[1], par[2]), (Some(255), Some(255), Some(170))); // dimmer par défaut, R, G
+        ai.save_preset(&json!({ "name": "Ambre", "kind": "couleur", "fixtures": "PAR", "color": "#ff8000" })).unwrap();
+        assert_eq!(scene_vals(&e, "Chaud", ids[0])[2], Some(128));
+        let d = ai.get_scene(&json!({ "scene": "Chaud" })).unwrap();
+        assert_eq!(d["content"]["looks"][0]["presets"][0], "Ambre");
+
+        // Suppression d'une fixture : retirée des presets et des scènes.
         ai.delete_items(&json!({ "kind": "fixture", "items": ["Spot 1"] })).unwrap();
-        assert_eq!(ai.rig().positions[0].fixtures.len(), 1);
+        assert_eq!(ai.rig().presets[0].fixtures.len(), 1);
         assert_eq!(ai.delete_items(&json!({ "kind": "position", "items": ["public"] })).unwrap()["deleted"][0], "Public");
         assert_eq!(ai.delete_items(&json!({ "kind": "group", "items": ["Contre"] })).unwrap()["deleted"][0], "Contre");
     }

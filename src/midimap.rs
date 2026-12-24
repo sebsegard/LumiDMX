@@ -58,6 +58,8 @@ pub enum MidiAction {
     TimelineStop,
     /// Reset : tout arrêter et jouer la scène de départ du projet.
     Reset,
+    /// Liste de cues : cue précédente (le GO passe par `TargetGo`).
+    CueBack { target: Target },
     /// Enchaînement : morceau suivant (lancé aussitôt).
     SetlistNext,
 }

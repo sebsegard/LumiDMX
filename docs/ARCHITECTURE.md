@@ -52,7 +52,9 @@ flowchart LR
 | `src/main.rs` | démarrage : options, moteur, threads, serveurs HTTP (8080) et HTTPS (8443) |
 | `src/engine.rs` | **cœur** : état, commandes, événements, calcul des trames, timeline, MIDI |
 | `src/show.rs` | contenu d'un projet (patch, groupes, scènes…) et résolution des fixtures |
-| `src/playback.rs` | lecture des scènes / chasers (niveaux, fondus, flash) |
+| `src/playback.rs` | lecture des scènes / chasers / listes de cues (niveaux, fondus, flash, GO) |
+| `src/sound.rs` | son en direct : entrée audio analysée (bandes, kick, tempo, phase) |
+| `src/ai/`, `src/mcp.rs` | assistants IA : analyse audio, composition générique, serveur MCP |
 | `src/fx.rs` | effets (mouvements, intensité, couleurs), tempo |
 | `src/timeline.rs` | shows timecodés : timelines, clips, enchaînement |
 | `src/audio.rs` | lecteur MP3 / WAV / FLAC (horloge des timelines) |
@@ -202,9 +204,23 @@ sens, niveau, couleurs, ordre.
   éventuellement des effets.
 - Un **chaser** = une suite de scènes avec un temps de maintien, un fondu et un mode (boucle,
   aller-retour, aléatoire, une fois).
-- Un **playback** = un emplacement de la page Live qui joue une scène ou un chaser : fader (niveau
-  direct), bouton GO (fondu d'entrée / de sortie) ou flash (100 % tant qu'on appuie).
-  `playback.rs` tient le niveau, les fondus et le pas courant de chaque emplacement.
+- Une **liste de cues** = une conduite : chaque cue joue une scène, avec un fondu depuis la cue
+  précédente, un délai et un enchaînement automatique facultatif. Avec le **suivi** (tracking),
+  l'état d'une cue est la superposition des scènes des cues 0 à n (`cue_state`) ; sinon sa scène
+  seule. La transition est un fondu enchaîné entre ces deux états (`cue_values`).
+- Un **playback** = un emplacement de la page Live qui joue une scène, un chaser ou une liste de
+  cues : fader (niveau direct), bouton GO (fondu d'entrée / de sortie ; cue suivante pour une liste)
+  ou flash (100 % tant qu'on appuie). `playback.rs` tient le niveau, les fondus et le pas / la cue
+  courante de chaque emplacement.
+- Un **preset** = des valeurs d'une famille (couleur, position, faisceau, intensité) par fixture,
+  valables aussi pour les fixtures du même modèle et mode. Les scènes gardent leurs valeurs et
+  notent les presets utilisés (`Scene::refs`) : modifier un preset réécrit ces valeurs
+  (`Show::preset_propagate`), la lecture n'a rien à résoudre. Le programmer suit les presets
+  appliqués (`prog_refs`), vérifiés par comparaison des valeurs (`valid_refs`).
+- **Ambre** : la teinte (255, 170, 0) allume la vraie LED ambre d'une fixture qui en a une
+  (`color_targets_in`), sinon le mélange RGB ou l'emplacement le plus proche d'une roue.
+- **Reset** : relâche tout le live (comme le lancement d'une timeline) plus la timeline, les faders
+  bruts et les masters, puis allume la scène de départ du projet par son playback.
 
 ---
 
@@ -264,6 +280,25 @@ contrôleurs motorisés (faders de la BCF2000, LED des boutons) sans écho de la
 d'arriver. La page MIDI permet d'apprendre une commande, d'empiler plusieurs actions et de charger
 des modèles (BCF2000, MPD218). Les raccourcis clavier utilisent les mêmes actions.
 
+### Son en direct (`sound.rs`)
+
+Un thread `audio-in` capture l'entrée choisie (cpal, via rodio) et nourrit l'analyseur : trames de
+~12 ms, énergie par bande (graves < 150 Hz, médiums, aigus > 3 kHz, filtres biquad), enveloppe des
+attaques, kick (attaque des graves au-dessus de la moyenne récente), tempo par autocorrélation sur
+6 s (pondérée autour de 120 BPM, stabilisée par la médiane des estimations), phase par un peigne
+aligné sur les attaques. À chaque image, `Engine::sound_tick` cale si besoin le tempo des effets
+(et rapproche doucement leur phase), puis traduit bandes, kick et temps en messages d'un
+contrôleur virtuel « Son (entrée audio) » traités comme du MIDI (`midi_msg`, sans apprentissage
+ni moniteur) : toutes les actions MIDI sont disponibles.
+
+### Assistants IA (`src/ai/`, `mcp.rs`)
+
+Serveur MCP (JSON-RPC) sur `POST /mcp` (local uniquement) et en stdio (`lumidmx --mcp`, passerelle
+vers le moteur). La couche `src/ai/` traduit des demandes génériques (looks, dates en mesures,
+presets…) en contenu du projet, modifié d'un coup par `Engine::edit_show` (copie du show, essai
+possible, point de retour pour `undo`). Rien ne tourne tant qu'aucun assistant n'appelle le
+serveur. Détails : [MCP.md](MCP.md).
+
 ### Serveur (`server.rs`, `tls.rs`)
 
 - **HTTP 8080** : interface embarquée, API (bibliothèque de fixtures, gobos, import/export de
@@ -283,6 +318,8 @@ des modèles (BCF2000, MPD218). Les raccourcis clavier utilisent les mêmes acti
 | `audio/` | musiques des timelines |
 | `gobos/` | images de gobos ajoutées |
 | `artnet.json` | réglages de sortie de ce PC (Art-Net, univers USB) |
+| `sound.json` | son en direct de ce PC (entrée audio, sensibilité, suivi du tempo) |
+| `mcp.json` | mode spectacle (assistants IA en lecture seule) |
 | `tls/` | autorité et certificat HTTPS locaux |
 
 ---

@@ -7,7 +7,7 @@
 //! de style raisonnent en rôles, ce qui les rend valables pour n'importe quel parc.
 
 use crate::fixture::Attr;
-use crate::show::{FixtureView, Group, NamedPosition};
+use crate::show::{FixtureView, Group, Preset, PresetKind};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -104,24 +104,19 @@ pub struct Rig {
     pub roles: BTreeMap<&'static str, usize>,
     pub groups: Vec<RigGroup>,
     pub fixtures: Vec<RigFixture>,
-    /// Positions nommées du projet (« public »…) et réglage de chaque fixture.
-    pub positions: Vec<RigPosition>,
+    /// Presets du projet (couleur, position, faisceau, intensité) et fixtures qu'ils couvrent.
+    /// Les positions nommées (« public »…) sont les presets de position.
+    pub presets: Vec<RigPreset>,
     pub note: &'static str,
 }
 
 #[derive(Serialize, Debug, Clone)]
-pub struct RigPosition {
+pub struct RigPreset {
+    pub id: u32,
     pub name: String,
-    pub fixtures: Vec<RigPosFixture>,
-}
-
-#[derive(Serialize, Debug, Clone)]
-pub struct RigPosFixture {
-    pub fixture: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub pan: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tilt: Option<f64>,
+    pub kind: PresetKind,
+    /// Fixtures enregistrées (le preset vaut aussi pour les fixtures du même modèle et mode).
+    pub fixtures: Vec<String>,
 }
 
 fn color_name(a: Attr) -> Option<&'static str> {
@@ -216,7 +211,7 @@ pub fn caps_and_role(f: &FixtureView) -> (Caps, &'static str) {
 }
 
 /// Description complète du matériel.
-pub fn describe(fixtures: &[FixtureView], groups: &[Group], universes: u8, positions: &[NamedPosition]) -> Rig {
+pub fn describe(fixtures: &[FixtureView], groups: &[Group], universes: u8, presets: &[Preset]) -> Rig {
     let name_of = |id: u32| fixtures.iter().find(|f| f.id == id).map(|f| f.name.clone()).unwrap_or_else(|| format!("#{id}"));
     let mut roles = BTreeMap::new();
     let mut role_of = BTreeMap::new();
@@ -255,24 +250,21 @@ pub fn describe(fixtures: &[FixtureView], groups: &[Group], universes: u8, posit
             RigGroup { id: g.id, name: g.name.clone(), fixtures: g.fixtures.iter().map(|&id| name_of(id)).collect(), roles: rs }
         })
         .collect();
-    let r = |v: Option<f32>| v.map(|x| (x as f64 * 1000.0).round() / 1000.0);
-    let positions = positions
+    let presets = presets
         .iter()
-        .map(|p| RigPosition {
-            name: p.name.clone(),
-            fixtures: p.fixtures.iter().map(|(id, [pan, tilt])| RigPosFixture { fixture: name_of(*id), pan: r(*pan), tilt: r(*tilt) }).collect(),
-        })
+        .map(|p| RigPreset { id: p.id, name: p.name.clone(), kind: p.kind, fixtures: p.values.keys().map(|id| name_of(*id)).collect() })
         .collect();
     Rig {
         universes,
         roles,
         groups,
         fixtures: list,
-        positions,
+        presets,
         note: "Rôles déduits des définitions (à confirmer avec l'utilisateur). Positions pan / tilt : \
                fractions 0..1 de la zone de sécurité de chaque fixture ; le sens dépend de l'accrochage \
                (une lyre tête en bas inverse le tilt) : vérifier avec l'utilisateur avant de viser le public, \
-               puis l'enregistrer avec save_position pour s'en servir par son nom.",
+               puis l'enregistrer avec save_position pour s'en servir par son nom. Presets : réutilisables par \
+               leur nom dans save_scene (\"preset\" ou \"position\") ; les modifier met à jour les scènes qui les utilisent.",
     }
 }
 
@@ -332,9 +324,9 @@ mod tests {
         assert_eq!(c.gobos[0].slots, ["Ouvert", "Étoile"]);
         assert_eq!(caps_and_role(&all[2]).0.intensity, Some("couleurs"));
         assert_eq!(caps_and_role(&all[2]).0.cells, Some(10));
-        let pos = NamedPosition { name: "Public".into(), fixtures: [(1, [Some(0.5), Some(0.2)])].into_iter().collect() };
+        let pos = Preset { id: 7, name: "Public".into(), kind: PresetKind::Position, values: [(1, vec![Some(1)])].into_iter().collect() };
         let rig = describe(&all, &[Group { id: 9, name: "Lyres".into(), fixtures: vec![1, 2] }], 1, &[pos]);
-        assert_eq!((rig.positions[0].fixtures[0].fixture.as_str(), rig.positions[0].fixtures[0].tilt), ("Spot 1", Some(0.2)));
+        assert_eq!((rig.presets[0].name.as_str(), rig.presets[0].fixtures[0].as_str()), ("Public", "Spot 1"));
         assert_eq!(rig.groups[0].roles, ["lyre spot", "lyre wash"]);
         assert_eq!(rig.fixtures[0].groups, ["Lyres"]);
         assert_eq!(rig.fixtures[0].address, "1.1");

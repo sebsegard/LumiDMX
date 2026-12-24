@@ -70,6 +70,13 @@
             {/each}
           </optgroup>
         {/if}
+        {#if dmx.cuelists.length}
+          <optgroup label="Listes de cues (première cue)">
+            {#each dmx.cuelists as c (c.id)}
+              <option value={`cueList:${c.id}`}>{c.folder ? `${c.folder} / ` : ''}{c.name}</option>
+            {/each}
+          </optgroup>
+        {/if}
       </select>
     </div>
     <p class="hint">

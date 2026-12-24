@@ -7,8 +7,19 @@
   // (id null = nouveau), `chaserDelete`, `folderCreate` / `folderRename` / `folderDelete`,
   // `itemMove`, et `playbackAssign` (envoi vers la vue Live, via shows.ts).
   // Le brouillon de chaser est local jusqu'à « Enregistrer ».
-  import { dmx, cmd, showError, type Chaser, type ChaserMode, type SceneSummary } from './dmx.svelte';
+  import { dmx, cmd, showError, type Chaser, type ChaserMode, type SceneSummary, type CueList } from './dmx.svelte';
   import { MODE_LABEL, assignToFreeSlot, programmerEmpty, sceneName, recordScene, nothingToRecord, askWithFx } from './shows';
+  import CueListEditor from './CueListEditor.svelte';
+
+  /** Liste de cues en cours de modification (éditeur de droite). */
+  let cueEdit = $state<number | null>(null);
+  let cuelistsIn = $derived((p: string) => dmx.cuelists.filter((c) => c.folder === p));
+  function removeCueList(l: CueList) {
+    if (confirm(`Supprimer la liste de cues « ${l.name} » ? Son playback sera libéré.`)) {
+      cmd({ t: 'cueListDelete', id: l.id });
+      if (cueEdit === l.id) cueEdit = null;
+    }
+  }
 
   /** Dossier courant : destination des nouvelles scènes et des nouveaux chasers. */
   let current = $state('');
@@ -22,7 +33,8 @@
   let chasersIn = $derived((p: string) => dmx.chasers.filter((c) => c.folder === p));
   const count = (p: string): number =>
     dmx.scenes.filter((s) => s.folder === p || s.folder.startsWith(p + '/')).length +
-    dmx.chasers.filter((c) => c.folder === p || c.folder.startsWith(p + '/')).length;
+    dmx.chasers.filter((c) => c.folder === p || c.folder.startsWith(p + '/')).length +
+    dmx.cuelists.filter((c) => c.folder === p || c.folder.startsWith(p + '/')).length;
 
   function toggleFold(p: string) {
     const s = new Set(collapsed);
@@ -52,7 +64,7 @@
     cmd({ t: 'folderDelete', path: p });
     if (current === p || current.startsWith(p + '/')) current = parentOf(p);
   }
-  function move(kind: 'scene' | 'chaser', id: number, folder: string) {
+  function move(kind: 'scene' | 'chaser' | 'cueList', id: number, folder: string) {
     cmd({ t: 'itemMove', kind, id, folder });
   }
 
@@ -72,7 +84,7 @@
   function removeScene(s: SceneSummary) {
     if (confirm(`Supprimer la scène « ${s.name} » ? Elle sera retirée des chasers et des playbacks.`)) cmd({ t: 'sceneDelete', id: s.id });
   }
-  function toLive(kind: 'scene' | 'chaser', id: number) {
+  function toLive(kind: 'scene' | 'chaser' | 'cueList', id: number) {
     if (assignToFreeSlot({ kind, id }) === null) showError('Plus d’emplacement de playback libre.');
   }
 
@@ -118,7 +130,7 @@
 <div class="scenes">
   <section class="tree">
     <div class="head">
-      <h2>Bibliothèque <span class="count">{dmx.scenes.length} scènes · {dmx.chasers.length} chasers</span></h2>
+      <h2>Bibliothèque <span class="count">{dmx.scenes.length} scènes · {dmx.chasers.length} chasers{dmx.cuelists.length ? ` · ${dmx.cuelists.length} listes de cues` : ''}</span></h2>
     </div>
     <div class="toolbar">
       <button class="primary" disabled={nothingToRecord()} onclick={() => recordScene(current || null)} title="Enregistre les valeurs du programmer dans une nouvelle scène, dans le dossier courant">
@@ -182,10 +194,11 @@
         {#if draft.id !== null || draft.steps.length}<button onclick={() => (draft = blank())}>Annuler</button>{/if}
       </div>
     </div>
+    <CueListEditor {current} bind:editId={cueEdit} />
   </section>
 </div>
 
-{#snippet moveSelect(kind: 'scene' | 'chaser', id: number, folder: string)}
+{#snippet moveSelect(kind: 'scene' | 'chaser' | 'cueList', id: number, folder: string)}
   <select class="mv" title="Déplacer vers…" value={folder} onchange={(e) => move(kind, id, e.currentTarget.value)}>
     <option value="">↦ Racine</option>
     {#each dmx.folders as f}<option value={f}>↦ {f}</option>{/each}
@@ -233,6 +246,19 @@
       <button onclick={() => toLive('chaser', c.id)} title="Affecter au premier playback libre">→ Live</button>
       {@render moveSelect('chaser', c.id, c.folder)}
       <button class="del" onclick={() => removeChaser(c)} title="Supprimer">✕</button>
+    </div>
+  {/each}
+  {#each cuelistsIn(path) as l (l.id)}
+    <div class={['item', { editing: cueEdit === l.id }]} style:--lvl={level}>
+      <span class="ico cue" title="Liste de cues">≣</span>
+      <div class="info">
+        <span class="name">{l.name}</span>
+        <span class="meta">{l.cues.length} cues{l.tracking ? ' · suivi' : ''}{l.wrap ? ' · reboucle' : ''}</span>
+      </div>
+      <button onclick={() => (cueEdit = l.id)}>Modifier</button>
+      <button onclick={() => toLive('cueList', l.id)} title="Affecter au premier playback libre">→ Live</button>
+      {@render moveSelect('cueList', l.id, l.folder)}
+      <button class="del" onclick={() => removeCueList(l)} title="Supprimer">✕</button>
     </div>
   {/each}
   {#if level === 0 && dmx.folders.length === 0 && dmx.scenes.length === 0 && dmx.chasers.length === 0}
@@ -370,6 +396,9 @@
   }
   .ico.chaser {
     color: var(--ok);
+  }
+  .ico.cue {
+    color: var(--accent);
   }
   .info {
     flex: 1;

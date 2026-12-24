@@ -175,7 +175,19 @@ Une capacité absente (pas de gobo sur un PAR, pas de rotation anti-horaire…) 
 **avertissement** regroupé par fixtures, jamais une erreur : une même scène vise souvent des
 appareils variés. Le résultat contient la scène relue en clair (`content`, comme `get_scene`).
 
-`delete_items(kind, items)` supprime scènes, chasers, timelines ou dossiers.
+Un look peut aussi citer des **presets** du projet (`"preset": "Ambre"` ou une liste), appliqués
+en premier : la scène les **suit** ensuite (modifier le preset met la scène à jour).
+
+`save_preset(name, kind, fixtures, …réglages du look)` crée ou complète un preset de couleur,
+position, faisceau ou intensité (limité à sa famille). Enregistré sur une fixture, il vaut pour
+les fixtures du même modèle et du même mode. Les positions nommées (`save_position`) sont des
+presets de position.
+
+`save_cuelist(name, cues[], tracking?, wrap?, folder?)` crée une liste de cues (conduite au GO) :
+chaque cue = `scene`, `fade`, `delay`, `follow` (secondes).
+
+`delete_items(kind, items)` supprime scènes, chasers, timelines, dossiers, groupes, presets ou
+fixtures.
 
 ```json
 { "name": "Refrain", "folder": "TimeLine/Mon morceau",
@@ -277,3 +289,6 @@ de la vue 3D, pilotage live en direct.
       complet par la passerelle stdio
 
 **Version 1 terminée** : 23 outils, 5 ressources, 4 prompts.
+
+- [x] Presets (`save_preset`, `preset` dans les looks, positions = presets de position) et listes
+      de cues (`save_cuelist`) : 25 outils.

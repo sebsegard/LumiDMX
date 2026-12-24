@@ -42,7 +42,8 @@ use crate::playback::{PbState, Playbacks};
 use crate::timeline::{Clip, ClipTarget, Setlist, Timeline, TimelinePatch};
 use crate::project::{self, ProjectInfo};
 use crate::show::{
-    self, ButtonMode, Chaser, ChaserMode, FixtureView, Group, ItemKind, LiveLayout, Playback, QuickButton, QuickConfig, QuickKind, Resolved, SceneSummary, Show, Target,
+    self, ButtonMode, Chaser, ChaserMode, FixtureView, Group, ItemKind, LiveLayout, Playback, Preset, PresetKind, QuickButton, QuickConfig, QuickKind, Resolved, SceneSummary,
+    Show, Target,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -125,6 +126,16 @@ pub enum Event {
     AiLock { on: bool },
     /// Scène (ou chaser) jouée par le bouton Reset.
     StartTarget { target: Option<Target> },
+    /// Presets du projet.
+    Presets { presets: Vec<Preset> },
+    /// Listes de cues du projet.
+    CueLists { cuelists: Vec<show::CueList> },
+    /// Presets actifs dans le programmer : fixture → presets dont les valeurs y sont intactes.
+    ProgRefs { refs: BTreeMap<u32, Vec<u32>> },
+    /// Son en direct : réglages et entrées audio disponibles.
+    SoundConfig { config: crate::sound::SoundConfig, devices: Vec<String> },
+    /// Son en direct : analyse (~10 fois par seconde quand il est actif).
+    Sound(crate::sound::Status),
     /// Message reçu (moniteur MIDI).
     MidiIn(MidiMsg),
     /// Envoyé seulement au client dont la commande a échoué.
@@ -329,6 +340,34 @@ pub enum Command {
     Reset,
     /// Scène (ou chaser) jouée par le Reset (None : noir).
     StartTarget { target: Option<Target> },
+    /// Applique un preset aux fixtures sélectionnées (dans le programmer).
+    PresetApply { id: u32 },
+    /// Enregistre un preset (id None : nouveau ; sinon complète l'existant et met à jour les
+    /// scènes qui l'utilisent) depuis le programmer : valeurs de la famille `kind` des fixtures
+    /// sélectionnées (toutes celles du programmer si rien n'est sélectionné).
+    PresetRecord { id: Option<u32>, name: Option<String>, kind: PresetKind },
+    PresetRename { id: u32, name: String },
+    /// Supprime un preset (les scènes gardent leurs valeurs).
+    PresetDelete { id: u32 },
+    /// Son en direct : entrée audio, suivi du tempo, sensibilité (data/sound.json).
+    SoundSet { config: crate::sound::SoundConfig },
+    /// Crée (id None) ou remplace une liste de cues.
+    CueListSave {
+        id: Option<u32>,
+        name: String,
+        cues: Vec<show::Cue>,
+        #[serde(default)]
+        tracking: bool,
+        #[serde(default)]
+        wrap: bool,
+        #[serde(default)]
+        folder: Option<String>,
+    },
+    CueListDelete { id: u32 },
+    /// GO d'une liste de cues sur son emplacement : cue suivante (cue None) ou cue donnée.
+    CueGo { slot: usize, cue: Option<usize> },
+    /// Cue précédente.
+    CueBack { slot: usize },
 }
 
 /// État de lecture de la timeline, pour l'interface.
@@ -423,6 +462,9 @@ struct State {
     resolved: Vec<Resolved>,
     selection: Vec<u32>,
     programmer: Programmer,
+    /// Presets appliqués dans le programmer : fixture → famille → preset. Vérifiés par
+    /// comparaison des valeurs (`valid_refs`) : une retouche à la main rompt le lien.
+    prog_refs: BTreeMap<u32, BTreeMap<PresetKind, u32>>,
     /// Pour chaque adresse : (index dans `resolved`, position du canal dans la fixture).
     addr_map: Vec<Option<(usize, usize)>>,
     /// Identifiant de fixture → index dans `resolved`.
@@ -475,6 +517,19 @@ struct State {
     /// Mode spectacle : les assistants IA (MCP) ne peuvent plus rien modifier. Réglé dans
     /// l'interface uniquement ; propre au PC (data/mcp.json), pas au projet.
     ai_lock: bool,
+    /// Son en direct : réglages (data/sound.json) et suivi des messages du contrôleur virtuel.
+    sound_cfg: crate::sound::SoundConfig,
+    sound_track: SoundTrack,
+}
+
+/// Suivi du contrôleur virtuel « Son » : dernières valeurs envoyées, événements déjà vus,
+/// notes à relâcher, dernière diffusion de l'état.
+struct SoundTrack {
+    cc: [u8; 4],
+    kicks: u64,
+    beats: u64,
+    note_off: Vec<(u8, Instant)>,
+    sent_at: Instant,
 }
 
 /// Réglages des assistants IA propres au PC (data/mcp.json).
@@ -502,6 +557,8 @@ pub struct Engine {
     frame_subs: std::sync::atomic::AtomicUsize,
     /// Musique de la timeline.
     audio: crate::audio::Player,
+    /// Son en direct (entrée audio analysée), voir `crate::sound`.
+    sound: crate::sound::Sound,
 }
 
 /// Charge la bibliothèque de fixtures (fichiers QXF…) et journalise les fichiers ignorés.
@@ -530,6 +587,7 @@ fn release_live(s: &mut State) -> Vec<Event> {
     }
     if !s.programmer.is_empty() || !s.dim_zero.is_empty() || !s.vdim.is_empty() {
         s.programmer.clear();
+        s.prog_refs.clear();
         s.dim_zero.clear();
         s.vdim.clear();
         evs.push(Event::Programmer { values: Programmer::new() });
@@ -618,6 +676,8 @@ fn record_timeline(st: &mut State) {
                 let target = match p.target {
                     Target::Scene(id) => ClipTarget::Scene(id),
                     Target::Chaser(id) => ClipTarget::Chaser(id),
+                    // Une liste de cues n'a pas d'équivalent en clip : non enregistrée.
+                    Target::CueList(_) => continue,
                 };
                 live.push((RecKey::Slot(p.slot), target, lvl, p.fade_in_ms as f64 / 1000.0, p.fade_out_ms as f64 / 1000.0));
             }
@@ -671,6 +731,8 @@ fn rebuild(st: &mut State, lib: &Library) {
     st.resolved = st.show.fixtures.iter().map(|p| show::resolve(p, lib)).collect();
     let resolved = &st.resolved;
     st.programmer.retain(|id, v| resolved.iter().any(|r| r.id == *id && r.channels.len() == v.len()));
+    let prog = &st.programmer;
+    st.prog_refs.retain(|id, _| prog.contains_key(id));
     st.selection.retain(|id| resolved.iter().any(|r| r.id == *id));
     st.addr_map = vec![None; CHANNELS];
     st.id_map.clear();
@@ -782,7 +844,35 @@ fn structure_events(st: &State) -> Vec<Event> {
         Event::Timelines { timelines: st.show.timelines.clone() },
         Event::Setlist { setlist: st.show.setlist.clone() },
         Event::StartTarget { target: st.show.start_target },
+        Event::Presets { presets: st.show.presets.clone() },
+        Event::ProgRefs { refs: valid_refs(st) },
+        Event::CueLists { cuelists: st.show.cuelists.clone() },
     ]
+}
+
+/// Valeurs d'une fixture limitées à une famille de paramètres (canaux fins compris).
+fn family_values(r: &Resolved, vals: &[Option<u8>], kind: PresetKind) -> Vec<Option<u8>> {
+    r.channels.iter().enumerate().map(|(p, c)| if PresetKind::of(c.attr) == Some(kind) { vals.get(p).copied().flatten() } else { None }).collect()
+}
+
+/// Presets du programmer encore intacts (valeurs identiques à celles du preset).
+fn valid_refs(st: &State) -> BTreeMap<u32, Vec<u32>> {
+    let mut out = BTreeMap::new();
+    for (fid, kinds) in &st.prog_refs {
+        let Some(vals) = st.programmer.get(fid) else { continue };
+        let ok: Vec<u32> = kinds
+            .values()
+            .copied()
+            .filter(|pid| {
+                let Some(p) = st.show.presets.iter().find(|p| p.id == *pid) else { return false };
+                st.show.preset_values(p, *fid).is_some_and(|pv| pv.len() == vals.len() && pv.iter().zip(vals).all(|(a, b)| a.is_none() || a == b))
+            })
+            .collect();
+        if !ok.is_empty() {
+            out.insert(*fid, ok);
+        }
+    }
+    out
 }
 
 fn quick_event(st: &State) -> Event {
@@ -832,6 +922,18 @@ pub(crate) fn color_targets_in(r: &Resolved, only: Option<&[usize]>, r8: u8, g8:
     use Attr::*;
     let inside = |pos: usize| only.is_none_or(|o| o.contains(&pos));
     let has = |a: Attr| r.channels.iter().enumerate().any(|(p, c)| c.attr == a && !c.fine && inside(p));
+    // Ambre (teinte 255, 170, 0, à toute intensité) : la vraie LED ambre si la fixture en a une,
+    // les autres émetteurs éteints. Sinon, mélange RGB ou roue comme toute couleur.
+    if has(Amber) && r8 > 0 && b8 == 0 && (g8 as i32 - (r8 as i32 * 170 + 127) / 255).abs() <= 2 {
+        const EMITTERS: [Attr; 10] = [Red, Green, Blue, White, WarmWhite, ColdWhite, Amber, Uv, Lime, Indigo];
+        return r
+            .channels
+            .iter()
+            .enumerate()
+            .filter(|(p, c)| inside(*p) && EMITTERS.contains(&c.attr))
+            .map(|(p, c)| (p, if c.attr == Amber && !c.fine { r8 } else { 0 }))
+            .collect();
+    }
     let mut vals: Vec<(Attr, u8)> = Vec::new();
     if has(Red) && has(Green) && has(Blue) {
         let (mut rr, mut gg, mut bb) = (r8, g8, b8);
@@ -1433,6 +1535,7 @@ impl Engine {
             resolved: vec![],
             selection: vec![],
             programmer: BTreeMap::new(),
+            prog_refs: BTreeMap::new(),
             addr_map: vec![None; CHANNELS],
             id_map: HashMap::new(),
             pb: Playbacks::default(),
@@ -1459,7 +1562,13 @@ impl Engine {
             project,
             dirty,
             ai_lock: fs::read(data_dir.join("mcp.json")).ok().and_then(|b| serde_json::from_slice::<McpFile>(&b).ok()).unwrap_or_default().locked,
+            sound_cfg: fs::read(data_dir.join("sound.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(),
+            sound_track: SoundTrack { cc: [0; 4], kicks: 0, beats: 0, note_off: vec![], sent_at: Instant::now() },
         };
+        let sound = crate::sound::Sound::new();
+        if st.sound_cfg.enabled {
+            sound.configure(&st.sound_cfg);
+        }
         rebuild(&mut st, &library);
         // File de diffusion large : un client lent perd des événements (Lagged) sans bloquer les autres.
         let (tx, _) = broadcast::channel(4096);
@@ -1470,6 +1579,7 @@ impl Engine {
             data_dir,
             frame_subs: Default::default(),
             audio: crate::audio::Player::new(),
+            sound,
         })
     }
 
@@ -1513,7 +1623,73 @@ impl Engine {
         v.extend(structure_events(&s));
         v.push(Event::Transport(self.transport_of(&s)));
         v.push(Event::AiLock { on: s.ai_lock });
+        v.push(Event::SoundConfig { config: s.sound_cfg.clone(), devices: crate::sound::Sound::devices() });
         v
+    }
+
+    /// Son en direct (appelé à chaque image) : suivi du tempo, puis messages du contrôleur
+    /// virtuel « Son » vers les actions affectées (onglet MIDI), et état pour l'interface.
+    fn sound_tick(&self) {
+        let st = self.sound.status();
+        let now = Instant::now();
+        let mut msgs: Vec<(MsgKind, u8, u8)> = Vec::new();
+        let status_ev = {
+            let mut guard = self.state.lock().unwrap();
+            let s = &mut *guard;
+            if !s.sound_cfg.enabled {
+                return;
+            }
+            let snap = &st.snap;
+            // Tempo : hors timeline à tempo en lecture (c'est alors elle qui décide).
+            let tl_tempo = self.audio.playing() && s.tl.current.and_then(|id| s.show.timelines.iter().find(|t| t.id == id)).is_some_and(|t| t.bpm.is_some());
+            if let (true, Some(bpm), false) = (s.sound_cfg.follow, snap.bpm, tl_tempo) {
+                if snap.confidence >= 0.35 {
+                    if (s.fx.bpm - bpm).abs() > 0.05 {
+                        s.fx.set_bpm(bpm);
+                    }
+                    // Phase : rapproche doucement le compteur de temps du temps entendu.
+                    let err = (snap.phase - s.fx.beat.rem_euclid(1.0) + 0.5).rem_euclid(1.0) - 0.5;
+                    let shift = err * 0.2;
+                    s.fx.beat += shift;
+                    for e in &mut s.fx.effects {
+                        e.phase += shift / e.params.beats as f64;
+                    }
+                }
+            }
+            // Contrôleur virtuel : niveaux (CC 1 à 4, seulement s'ils bougent), kick et temps (notes).
+            let t = &mut s.sound_track;
+            for (i, lvl) in snap.levels.iter().enumerate() {
+                let v = (lvl.clamp(0.0, 1.0) * 127.0).round() as u8;
+                if v.abs_diff(t.cc[i]) >= 2 || (v == 0 && t.cc[i] != 0) {
+                    t.cc[i] = v;
+                    msgs.push((MsgKind::Cc, i as u8 + 1, v));
+                }
+            }
+            for (count, seen, note) in [(snap.kicks, &mut t.kicks, 36u8), (snap.beats, &mut t.beats, 37u8)] {
+                if count > *seen {
+                    *seen = count;
+                    msgs.push((MsgKind::Note, note, 127));
+                    t.note_off.push((note, now + Duration::from_millis(80)));
+                }
+            }
+            t.note_off.retain(|(note, at)| {
+                let due = *at <= now;
+                if due {
+                    msgs.push((MsgKind::Note, *note, 0));
+                }
+                !due
+            });
+            (now.duration_since(t.sent_at) >= Duration::from_millis(100)).then(|| {
+                t.sent_at = now;
+                Event::Sound(st.clone())
+            })
+        };
+        for (kind, number, value) in msgs {
+            self.midi_msg(crate::sound::DEVICE, kind, 0, number, value, false);
+        }
+        if let Some(e) = status_ev {
+            self.emit(e);
+        }
     }
 
     // ---- Couche IA (crate::ai) ----------------------------------------------------------
@@ -1785,13 +1961,20 @@ impl Engine {
             }
             Command::ProgClear => {
                 s.programmer.clear();
+                s.prog_refs.clear();
                 s.dim_zero.clear();
                 evs.push(Event::Programmer { values: Programmer::new() });
             }
             Command::SceneRecord { id, name, folder, with_fx } => {
                 let effects = with_fx.then(|| s.fx.effects.iter().filter(|e| e.on).map(|e| e.spec()).collect::<Vec<_>>());
-                s.show.scene_record(id, name, s.programmer.clone(), folder, effects)?;
+                let sid = s.show.scene_record(id, name, s.programmer.clone(), folder, effects)?;
+                // Presets encore intacts dans le programmer : la scène les suivra.
+                let refs = valid_refs(s);
+                if let Some(sc) = s.show.scenes.iter_mut().find(|x| x.id == sid) {
+                    sc.refs = refs.into_iter().filter(|(f, _)| sc.values.contains_key(f)).collect();
+                }
                 s.programmer.clear();
+                s.prog_refs.clear();
                 s.dim_zero.clear();
                 evs.push(Event::Programmer { values: Programmer::new() });
                 save = true;
@@ -1816,6 +1999,14 @@ impl Engine {
                         }
                     }
                     sel.push(*fid);
+                }
+                // Presets de la scène : de nouveau actifs dans le programmer.
+                for (fid, ids) in &scene.refs {
+                    for pid in ids {
+                        if let Some(p) = s.show.presets.iter().find(|p| p.id == *pid) {
+                            s.prog_refs.entry(*fid).or_default().insert(p.kind, *pid);
+                        }
+                    }
                 }
                 // Effets de la scène : rechargés dans les effets live (allumés) pour être retouchés.
                 for spec in &scene.effects {
@@ -1872,8 +2063,23 @@ impl Engine {
             }
             Command::PlaybackToggle { slot } => {
                 if let Some(p) = s.show.playbacks.iter().find(|p| p.slot == slot) {
-                    s.pb.toggle(p, Instant::now());
+                    if matches!(p.target, Target::CueList(_)) {
+                        // GO d'une liste de cues : cue suivante (ou première, si éteinte).
+                        s.pb.cue_go(&s.show, slot, None, Instant::now());
+                    } else {
+                        s.pb.toggle(p, Instant::now());
+                    }
                 }
+            }
+            Command::CueGo { slot, cue } => s.pb.cue_go(&s.show, slot, cue, Instant::now()),
+            Command::CueBack { slot } => s.pb.cue_back(&s.show, slot, Instant::now()),
+            Command::CueListSave { id, name, cues, tracking, wrap, folder } => {
+                s.show.cuelist_save(id, name, cues, tracking, wrap, folder)?;
+                save = true;
+            }
+            Command::CueListDelete { id } => {
+                s.show.cuelist_delete(id);
+                save = true;
             }
             Command::PlaybackFlash { slot, on } => {
                 if s.show.playbacks.iter().any(|p| p.slot == slot) {
@@ -2148,14 +2354,75 @@ impl Engine {
                 }
                 evs.push(Event::PlaybackState { list: s.pb.states() });
             }
+            Command::SoundSet { mut config } => {
+                config.gain = if config.gain.is_finite() { config.gain.clamp(0.2, 5.0) } else { 1.0 };
+                if let Err(e) = fs::write(self.data_dir.join("sound.json"), serde_json::to_vec_pretty(&config).unwrap_or_default()) {
+                    tracing::error!("data/sound.json : {e}");
+                }
+                self.sound.configure(&config);
+                s.sound_cfg = config;
+                evs.push(Event::SoundConfig { config: s.sound_cfg.clone(), devices: crate::sound::Sound::devices() });
+            }
+            Command::PresetApply { id } => {
+                let p = s.show.presets.iter().find(|p| p.id == id).ok_or("preset introuvable")?.clone();
+                let mut applied = 0;
+                for fid in s.selection.clone() {
+                    let Some(v) = s.show.preset_values(&p, fid) else { continue };
+                    let Some(&ri) = s.id_map.get(&fid) else { continue };
+                    let r = &s.resolved[ri];
+                    if v.len() != r.channels.len() {
+                        continue;
+                    }
+                    for (pos, x) in v.iter().enumerate() {
+                        if let Some(x) = x {
+                            prog_set(&mut s.programmer, r, pos, *x);
+                        }
+                    }
+                    if p.kind == PresetKind::Intensity {
+                        s.dim_zero.remove(&fid);
+                    }
+                    s.prog_refs.entry(fid).or_default().insert(p.kind, id);
+                    applied += 1;
+                }
+                if applied == 0 {
+                    return Err(if s.selection.is_empty() {
+                        "sélectionnez d'abord des fixtures".into()
+                    } else {
+                        format!("« {} » n'a pas de valeurs pour ces fixtures (ni pour des fixtures du même modèle)", p.name)
+                    });
+                }
+                evs.push(Event::Programmer { values: s.programmer.clone() });
+            }
+            Command::PresetRecord { id, name, kind } => {
+                let ids: Vec<u32> = if s.selection.is_empty() { s.programmer.keys().copied().collect() } else { s.selection.clone() };
+                let mut values = show::Values::new();
+                for fid in &ids {
+                    let (Some(vals), Some(&ri)) = (s.programmer.get(fid), s.id_map.get(fid)) else { continue };
+                    values.insert(*fid, family_values(&s.resolved[ri], vals, kind));
+                }
+                let pid = s.show.preset_record(id, name, kind, values)?;
+                // Ces fixtures portent désormais ce preset (pour l'enregistrement des scènes).
+                for fid in ids {
+                    if s.programmer.contains_key(&fid) {
+                        s.prog_refs.entry(fid).or_default().insert(kind, pid);
+                    }
+                }
+                save = true;
+            }
+            Command::PresetRename { id, name } => {
+                s.show.preset_rename(id, &name)?;
+                save = true;
+            }
+            Command::PresetDelete { id } => {
+                s.show.preset_delete(id);
+                for kinds in s.prog_refs.values_mut() {
+                    kinds.retain(|_, p| *p != id);
+                }
+                save = true;
+            }
             Command::StartTarget { target } => {
-                let ok = match target {
-                    Some(Target::Scene(id)) => s.show.scenes.iter().any(|x| x.id == id),
-                    Some(Target::Chaser(id)) => s.show.chasers.iter().any(|x| x.id == id),
-                    None => true,
-                };
-                if !ok {
-                    return Err("scène ou chaser introuvable".into());
+                if target.is_some_and(|t| !s.show.target_exists(t)) {
+                    return Err("scène, chaser ou liste de cues introuvable".into());
                 }
                 s.show.start_target = target;
                 save = true;
@@ -2305,6 +2572,8 @@ impl Engine {
         }
         if save || loaded {
             evs.extend(structure_events(s));
+        } else if evs.iter().any(|e| matches!(e, Event::Programmer { .. })) {
+            evs.push(Event::ProgRefs { refs: valid_refs(s) });
         }
         if save || loaded || list_changed {
             evs.push(project_event(s));
@@ -2643,6 +2912,7 @@ impl Engine {
     /// (au plus 10 fois par seconde, seulement ce qui a changé).
     pub fn publish_levels(&self, buf: &[u8; CHANNELS]) {
         self.timeline_tick();
+        self.sound_tick();
         // Seulement les univers du projet.
         let n = self.universes() * UNIVERSE;
         if self.frame_subs.load(std::sync::atomic::Ordering::Relaxed) > 0 {
@@ -2886,14 +3156,20 @@ impl Engine {
     /// Message MIDI reçu d'un contrôleur (nom normalisé) : apprentissage ou exécution des actions.
     pub fn midi_in(&self, device: &str, bytes: &[u8]) {
         let Some((kind, channel, number, value)) = midimap::parse(bytes) else { return };
+        self.midi_msg(device, kind, channel, number, value, true);
+    }
+
+    /// Message d'un contrôleur, réel (`real` : moniteur et apprentissage) ou virtuel (son en
+    /// direct : ni moniteur, qu'il inonderait, ni apprentissage, qu'il déclencherait sans cesse).
+    fn midi_msg(&self, device: &str, kind: MsgKind, channel: u8, number: u8, value: u8, real: bool) {
         let msg = MidiMsg { device: device.to_string(), kind, channel, number, value };
-        let mut evs = vec![Event::MidiIn(msg)];
+        let mut evs = if real { vec![Event::MidiIn(msg)] } else { vec![] };
         let mut cmds = Vec::new();
         {
             let mut guard = self.state.lock().unwrap();
             let s = &mut *guard;
             // Apprentissage : on ignore les relâchements (note off, CC à 0 d'un bouton).
-            if s.midi_learn.is_some() && value > 0 {
+            if real && s.midi_learn.is_some() && value > 0 {
                 let action = s.midi_learn.take().unwrap();
                 let id = s.show.midi.set(device, kind, channel, number, action);
                 s.midi_fb.remove(&id);
@@ -3044,6 +3320,11 @@ fn action_commands(s: &mut State, action: &MidiAction, value: u8, press: bool, e
         MidiAction::TimelinePlay if press => cmds.push(Command::TlToggle),
         MidiAction::TimelineStop if press => cmds.push(Command::TlStop),
         MidiAction::Reset if press => cmds.push(Command::Reset),
+        MidiAction::CueBack { target } if press => {
+            if let Some(p) = s.show.playbacks.iter().find(|p| p.target == *target) {
+                cmds.push(Command::CueBack { slot: p.slot });
+            }
+        }
         MidiAction::SetlistNext if press => cmds.push(Command::SetlistNext),
         MidiAction::TargetGo { target } if press => {
             let (sl, new) = target_slot(*target);
@@ -3448,6 +3729,181 @@ mod tests {
         add(&e, "generic/moving-head-spot", "11 canaux", 10);
         let ids: Vec<u32> = e.state.lock().unwrap().show.fixtures.iter().map(|f| f.id).collect();
         (e, ids[0], ids[1])
+    }
+
+    /// Ambre : vraie LED ambre quand la fixture en a une, mélange RGB sinon.
+    #[test]
+    fn amber_color() {
+        let e = engine();
+        add(&e, "generic/wash-rgbwa-uv", "8 canaux", 1); // dimmer, R, V, B, blanc, ambre, UV, obturateur
+        add(&e, "generic/led-par-rgb-7ch", "7 canaux", 20);
+        let ids: Vec<u32> = e.state.lock().unwrap().show.fixtures.iter().map(|f| f.id).collect();
+        e.apply(Command::Select { ids: ids.clone() }).unwrap();
+        e.apply(Command::ProgColor { r: 0, g: 0, b: 255, heads: None }).unwrap();
+        e.apply(Command::ProgColor { r: 255, g: 170, b: 0, heads: None }).unwrap();
+        let s = e.state.lock().unwrap();
+        let wash = &s.programmer[&ids[0]];
+        assert_eq!(wash[1..7], [Some(0), Some(0), Some(0), Some(0), Some(255), Some(0)], "LED ambre seule");
+        let par = &s.programmer[&ids[1]];
+        assert_eq!((par[1], par[2], par[3]), (Some(255), Some(170), Some(0)), "RGB équivalent");
+        drop(s);
+        // Une autre couleur sur la fixture à LED ambre : l'ambre s'éteint.
+        e.apply(Command::ProgColor { r: 255, g: 0, b: 0, heads: None }).unwrap();
+        assert_eq!(e.state.lock().unwrap().programmer[&ids[0]][5], Some(0));
+    }
+
+    /// Presets : enregistrement depuis le programmer, application par modèle, suivi dans les
+    /// scènes, rupture du lien par une retouche, suppression.
+    #[test]
+    fn presets() {
+        let e = engine();
+        add(&e, "generic/led-par-rgb-7ch", "7 canaux", 1);
+        add(&e, "generic/led-par-rgb-7ch", "7 canaux", 8);
+        let ids: Vec<u32> = e.state.lock().unwrap().show.fixtures.iter().map(|f| f.id).collect();
+        let (a, b) = (ids[0], ids[1]);
+        // Preset « Rouge » enregistré sur le PAR A seulement (dimmer hors famille couleur).
+        e.apply(Command::Select { ids: vec![a] }).unwrap();
+        e.apply(Command::ProgAttr { attr: Attr::Dimmer, v: 1.0 }).unwrap();
+        e.apply(Command::ProgColor { r: 255, g: 0, b: 0, heads: None }).unwrap();
+        assert!(e.apply(Command::PresetRecord { id: None, name: Some("Rouge".into()), kind: PresetKind::Position }).is_err());
+        e.apply(Command::PresetRecord { id: None, name: Some("Rouge".into()), kind: PresetKind::Color }).unwrap();
+        let pid = {
+            let s = e.state.lock().unwrap();
+            let p = &s.show.presets[0];
+            assert_eq!((p.name.as_str(), p.values[&a][0], p.values[&a][1]), ("Rouge", None, Some(255)));
+            p.id
+        };
+        e.apply(Command::ProgClear).unwrap();
+
+        // Appliqué au PAR B (même modèle) : valeurs reprises de A ; scène qui suit le preset.
+        e.apply(Command::Select { ids: vec![b] }).unwrap();
+        e.apply(Command::ProgAttr { attr: Attr::Dimmer, v: 1.0 }).unwrap();
+        e.apply(Command::PresetApply { id: pid }).unwrap();
+        assert_eq!(e.state.lock().unwrap().programmer[&b][1], Some(255));
+        assert_eq!(valid_refs(&e.state.lock().unwrap())[&b], vec![pid]);
+        e.apply(Command::SceneRecord { id: None, name: Some("S".into()), folder: None, with_fx: false }).unwrap();
+        let sid = e.state.lock().unwrap().show.scenes[0].id;
+        assert_eq!(e.state.lock().unwrap().show.scenes[0].refs[&b], vec![pid]);
+
+        // Le preset devient vert : la scène suit.
+        e.apply(Command::Select { ids: vec![a] }).unwrap();
+        e.apply(Command::ProgColor { r: 0, g: 255, b: 0, heads: None }).unwrap();
+        e.apply(Command::PresetRecord { id: Some(pid), name: None, kind: PresetKind::Color }).unwrap();
+        e.apply(Command::ProgClear).unwrap();
+        {
+            let s = e.state.lock().unwrap();
+            let v = &s.show.scenes[0].values[&b];
+            assert_eq!((v[0], v[1], v[2]), (Some(255), Some(0), Some(255)));
+        }
+
+        // Retouche à la main après application : le lien est rompu, la scène ne suivra pas.
+        e.apply(Command::Select { ids: vec![b] }).unwrap();
+        e.apply(Command::PresetApply { id: pid }).unwrap();
+        e.apply(Command::ProgColor { r: 0, g: 0, b: 255, heads: None }).unwrap();
+        assert!(valid_refs(&e.state.lock().unwrap()).is_empty());
+        e.apply(Command::SceneRecord { id: Some(sid), name: None, folder: None, with_fx: false }).unwrap();
+        assert!(e.state.lock().unwrap().show.scenes[0].refs.is_empty());
+
+        // Chargement d'une scène : ses presets redeviennent actifs ; suppression du preset.
+        e.apply(Command::Select { ids: vec![b] }).unwrap();
+        e.apply(Command::PresetApply { id: pid }).unwrap();
+        e.apply(Command::SceneRecord { id: Some(sid), name: None, folder: None, with_fx: false }).unwrap();
+        e.apply(Command::SceneLoad { id: sid }).unwrap();
+        assert_eq!(valid_refs(&e.state.lock().unwrap())[&b], vec![pid]);
+        e.apply(Command::PresetDelete { id: pid }).unwrap();
+        let s = e.state.lock().unwrap();
+        assert!(s.show.presets.is_empty() && s.show.scenes[0].refs.is_empty());
+        assert_eq!(s.show.scenes[0].values[&b][2], Some(255)); // valeurs gardées
+    }
+
+    /// Listes de cues : GO successifs, délai et fondu, suivi (tracking), enchaînement automatique,
+    /// retour, fin de liste.
+    #[test]
+    fn cue_lists() {
+        let (e, par, _) = rig();
+        // Scène 1 : PAR rouge plein ; scène 2 : vert seul (sans dimmer) ; scène 3 : dimmer à 50 %.
+        let scene = |cmds: Vec<Command>, name: &str| {
+            e.apply(Command::Select { ids: vec![par] }).unwrap();
+            for c in cmds {
+                e.apply(c).unwrap();
+            }
+            e.apply(Command::SceneRecord { id: None, name: Some(name.into()), folder: None, with_fx: false }).unwrap();
+            e.state.lock().unwrap().show.scenes.last().unwrap().id
+        };
+        let s1 = scene(vec![Command::ProgAttr { attr: Attr::Dimmer, v: 1.0 }, Command::ProgColor { r: 255, g: 0, b: 0, heads: None }], "Rouge");
+        let s2 = scene(vec![Command::ProgChannel { fixture: par, pos: 1, v: 0 }, Command::ProgChannel { fixture: par, pos: 2, v: 255 }], "Vert");
+        let s3 = scene(vec![Command::ProgAttr { attr: Attr::Dimmer, v: 0.5 }], "Moitié");
+        let cue = |scene, fade_ms, delay_ms, follow_ms| show::Cue { scene, name: None, fade_ms, delay_ms, follow_ms };
+        e.apply(Command::CueListSave { id: None, name: "Acte 1".into(), cues: vec![cue(s1, 0, 0, None), cue(s2, 1000, 500, None), cue(s3, 0, 0, Some(1000))], tracking: true, wrap: false, folder: None }).unwrap();
+        assert!(e.apply(Command::CueListSave { id: None, name: "X".into(), cues: vec![cue(999, 0, 0, None)], tracking: false, wrap: false, folder: None }).is_err());
+        let lid = e.state.lock().unwrap().show.cuelists[0].id;
+        e.apply(Command::PlaybackAssign { slot: 0, target: Some(Target::CueList(lid)), fade_in_ms: None, fade_out_ms: None, button: None }).unwrap();
+        let frame = |t: Instant| {
+            let mut out = [0u8; CHANNELS];
+            e.render_at(&mut out, t);
+            (out[0], out[1], out[2]) // dimmer, rouge, vert du PAR
+        };
+        let step = || e.state.lock().unwrap().pb.states()[0].step;
+
+        // GO : première cue.
+        e.apply(Command::PlaybackToggle { slot: 0 }).unwrap();
+        let t0 = Instant::now();
+        assert_eq!(frame(t0), (255, 255, 0));
+        // GO : cue 2 (délai 0,5 s puis fondu 1 s) ; suivi : le dimmer de la cue 1 reste.
+        e.apply(Command::PlaybackToggle { slot: 0 }).unwrap();
+        let t1 = e.state.lock().unwrap().pb.rt_start(0);
+        assert_eq!(frame(t1 + Duration::from_millis(300)), (255, 255, 0), "pendant le délai");
+        let (d, r, g) = frame(t1 + Duration::from_millis(1000));
+        assert_eq!(d, 255);
+        assert!((120..=135).contains(&r) && (120..=135).contains(&g), "mi-fondu : {r} {g}");
+        assert_eq!(frame(t1 + Duration::from_millis(1600)), (255, 0, 255), "vert, dimmer suivi");
+        // GO : cue 3 (dimmer 50 %, couleur suivie), qui s'enchaîne seule… mais c'est la dernière.
+        e.apply(Command::PlaybackToggle { slot: 0 }).unwrap();
+        assert_eq!(frame(Instant::now()), (128, 0, 255));
+        e.apply(Command::PlaybackToggle { slot: 0 }).unwrap();
+        assert_eq!(step(), 2, "fin de liste sans rebouclage");
+        // Retour à la cue précédente, puis cue donnée.
+        e.apply(Command::CueBack { slot: 0 }).unwrap();
+        assert_eq!(step(), 1);
+        e.apply(Command::CueGo { slot: 0, cue: Some(0) }).unwrap();
+        assert_eq!(step(), 0);
+
+        // Enchaînement automatique : rebouclage, cue 3 suivie de la 1 après 1 s.
+        let l = e.state.lock().unwrap().show.cuelists[0].clone();
+        e.apply(Command::CueListSave { id: Some(lid), name: l.name, cues: l.cues, tracking: false, wrap: true, folder: None }).unwrap();
+        e.apply(Command::CueGo { slot: 0, cue: Some(2) }).unwrap();
+        let t2 = e.state.lock().unwrap().pb.rt_start(0);
+        frame(t2 + Duration::from_millis(1100)); // tick : passe à la cue 1
+        assert_eq!(step(), 0);
+        // Sans suivi, la cue 3 seule n'a pas de couleur : seul son dimmer joue.
+        e.apply(Command::CueGo { slot: 0, cue: Some(2) }).unwrap();
+        assert_eq!(frame(Instant::now()), (128, 0, 0));
+
+        // Suppression de la liste : son playback disparaît.
+        e.apply(Command::CueListDelete { id: lid }).unwrap();
+        assert!(e.state.lock().unwrap().show.playbacks.is_empty());
+    }
+
+    /// Son en direct : les sources du contrôleur virtuel déclenchent les actions affectées, sans
+    /// apprentissage ni moniteur.
+    #[test]
+    fn sound_virtual_controller() {
+        let (e, _, _) = rig();
+        let dev = crate::sound::DEVICE.to_string();
+        e.apply(Command::MidiMapAdd { device: dev.clone(), kind: MsgKind::Note, channel: 0, number: 36, action: MidiAction::Quick { kind: QuickKind::Blinder } }).unwrap();
+        e.apply(Command::MidiMapAdd { device: dev.clone(), kind: MsgKind::Cc, channel: 0, number: 2, action: MidiAction::Master }).unwrap();
+        // Apprentissage en cours (pour un vrai contrôleur) : le son ne doit pas le capter.
+        e.apply(Command::MidiLearn { action: Some(MidiAction::Tap) }).unwrap();
+        e.midi_msg(&dev, MsgKind::Note, 0, 36, 127, false);
+        e.midi_msg(&dev, MsgKind::Cc, 0, 2, 64, false);
+        {
+            let s = e.state.lock().unwrap();
+            assert!(s.midi_learn.is_some(), "apprentissage intact");
+            assert!(s.quick_on.contains(&QuickKind::Blinder), "kick → blinder");
+            assert_eq!(s.master, 128, "graves → grand master");
+        }
+        e.midi_msg(&dev, MsgKind::Note, 0, 36, 0, false);
+        assert!(e.state.lock().unwrap().quick_on.is_empty(), "fin du kick → blinder relâché (maintenu)");
     }
 
     /// Reset : tout s'arrête, puis la scène de départ joue par son playback.

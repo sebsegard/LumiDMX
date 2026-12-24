@@ -39,6 +39,45 @@ pub struct Scene {
     /// Effets enregistrés avec la scène (joués par le playback, dosés par son niveau).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<FxSpec>,
+    /// Presets utilisés, par fixture : quand un preset change, ses valeurs sont réécrites dans
+    /// `values` (la scène reste une liste de valeurs : rien à résoudre pendant la lecture).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub refs: BTreeMap<u32, Vec<u32>>,
+}
+
+/// Famille de paramètres d'un preset.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "camelCase")]
+pub enum PresetKind {
+    Intensity,
+    Color,
+    Position,
+    Beam,
+}
+
+impl PresetKind {
+    /// Famille d'une fonction de canal (None : hors presets, ex. vitesse, macros).
+    pub fn of(a: Attr) -> Option<Self> {
+        use Attr::*;
+        Some(match a {
+            Dimmer => Self::Intensity,
+            Red | Green | Blue | White | WarmWhite | ColdWhite | Amber | Uv | Lime | Indigo | Cyan | Magenta | Yellow | ColorWheel => Self::Color,
+            Pan | Tilt => Self::Position,
+            Gobo | GoboRotation | Prism | Zoom | Focus | Iris | Frost | Shutter => Self::Beam,
+            _ => return None,
+        })
+    }
+}
+
+/// Preset (palette) : valeurs d'une famille de paramètres (couleur, position…) par fixture.
+/// Appliqué à une fixture absente de ses valeurs, il reprend celles d'une fixture du même modèle
+/// et du même mode : un « rouge » enregistré sur un PAR vaut pour tous les PAR identiques.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Preset {
+    pub id: u32,
+    pub name: String,
+    pub kind: PresetKind,
+    pub values: Values,
 }
 
 /// Ordre de parcours des pas d'un chaser.
@@ -74,12 +113,52 @@ pub struct Chaser {
     pub folder: String,
 }
 
+/// Cue d'une liste : une scène, avec son fondu d'entrée, un délai avant ce fondu, et
+/// éventuellement un enchaînement automatique sur la cue suivante.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Cue {
+    pub scene: u32,
+    /// Nom affiché (défaut : celui de la scène).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Fondu enchaîné depuis la cue précédente.
+    #[serde(default)]
+    pub fade_ms: u32,
+    /// Attente avant le fondu (après le GO).
+    #[serde(default)]
+    pub delay_ms: u32,
+    /// Enchaînement automatique : passe à la cue suivante ce temps après la fin du fondu
+    /// (None : attend le GO).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow_ms: Option<u32>,
+}
+
+/// Liste de cues (conduite) : jouée par un playback, chaque GO passe à la cue suivante.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CueList {
+    pub id: u32,
+    pub name: String,
+    pub cues: Vec<Cue>,
+    /// Suivi (tracking) : ce qu'une cue ne règle pas garde la valeur laissée par les cues
+    /// précédentes. Sinon chaque cue remplace complètement la précédente.
+    #[serde(default)]
+    pub tracking: bool,
+    /// Après la dernière cue, le GO repart de la première (sinon il reste sur la dernière).
+    #[serde(default)]
+    pub wrap: bool,
+    #[serde(default)]
+    pub folder: String,
+}
+
 /// Ce que joue un playback (JSON : `{"kind": "scene", "id": 12}`).
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", content = "id", rename_all = "camelCase")]
 pub enum Target {
     Scene(u32),
     Chaser(u32),
+    CueList(u32),
 }
 
 /// Action du bouton principal d'un playback.
@@ -150,6 +229,7 @@ pub struct SceneSummary {
 pub enum ItemKind {
     Scene,
     Chaser,
+    CueList,
 }
 
 /// Profondeur maximale des dossiers (dossier / sous-dossier).
@@ -273,20 +353,16 @@ pub struct Show {
     /// Enchaînement des timelines (setlist).
     #[serde(default)]
     pub setlist: crate::timeline::Setlist,
-    /// Positions nommées (« public », « plafond »…), réglées pour cette salle et cet accrochage.
+    /// Presets (palettes de couleur, position, faisceau, intensité). Les positions nommées
+    /// (« public », « plafond »…) sont des presets de position.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub positions: Vec<NamedPosition>,
+    pub presets: Vec<Preset>,
+    /// Listes de cues (conduites).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cuelists: Vec<CueList>,
     /// Scène (ou chaser) jouée par le bouton Reset, une fois tout arrêté (None : noir).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_target: Option<Target>,
-}
-
-/// Position nommée : pan / tilt de chaque fixture concernée, en fractions 0..1 de sa zone de
-/// sécurité (None = axe non fixé par la position).
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub struct NamedPosition {
-    pub name: String,
-    pub fixtures: BTreeMap<u32, [Option<f32>; 2]>,
 }
 
 /// Bouton rapide du bandeau (à côté du Blackout).
@@ -607,6 +683,8 @@ impl Show {
             .chain(self.scenes.iter().map(|s| s.id))
             .chain(self.chasers.iter().map(|c| c.id))
             .chain(self.timelines.iter().map(|t| t.id))
+            .chain(self.presets.iter().map(|p| p.id))
+            .chain(self.cuelists.iter().map(|c| c.id))
             .max()
             .unwrap_or(0);
         self.next_id = self.next_id.max(max_id);
@@ -625,6 +703,7 @@ impl Show {
             .cloned()
             .chain(self.scenes.iter().map(|s| s.folder.clone()))
             .chain(self.chasers.iter().map(|c| c.folder.clone()))
+            .chain(self.cuelists.iter().map(|c| c.folder.clone()))
             .filter_map(|f| folder_path(&f).ok())
             .filter(|f| !f.is_empty())
             .collect();
@@ -678,6 +757,11 @@ impl Show {
                 c.folder = n;
             }
         }
+        for c in &mut self.cuelists {
+            if let Some(n) = remap(&c.folder) {
+                c.folder = n;
+            }
+        }
         self.sync_folders();
         Ok(())
     }
@@ -709,6 +793,11 @@ impl Show {
                 c.folder = n;
             }
         }
+        for c in &mut self.cuelists {
+            if let Some(n) = lift(&c.folder) {
+                c.folder = n;
+            }
+        }
         self.sync_folders();
         Ok(())
     }
@@ -719,6 +808,7 @@ impl Show {
         match kind {
             ItemKind::Scene => self.scenes.iter_mut().find(|s| s.id == id).ok_or("scène introuvable")?.folder = folder,
             ItemKind::Chaser => self.chasers.iter_mut().find(|c| c.id == id).ok_or("chaser introuvable")?.folder = folder,
+            ItemKind::CueList => self.cuelists.iter_mut().find(|c| c.id == id).ok_or("liste de cues introuvable")?.folder = folder,
         }
         self.sync_folders();
         Ok(())
@@ -853,10 +943,112 @@ impl Show {
             s.values.retain(|f, _| !ids.contains(f));
         }
         self.stage.fixtures.retain(|f| !ids.contains(&f.fixture));
-        for p in &mut self.positions {
-            p.fixtures.retain(|f, _| !ids.contains(f));
+        for s in &mut self.scenes {
+            s.refs.retain(|f, _| !ids.contains(f));
         }
-        self.positions.retain(|p| !p.fixtures.is_empty());
+        for p in &mut self.presets {
+            p.values.retain(|f, _| !ids.contains(f));
+        }
+        self.presets.retain(|p| !p.values.is_empty());
+        let presets: Vec<u32> = self.presets.iter().map(|p| p.id).collect();
+        for s in &mut self.scenes {
+            for r in s.refs.values_mut() {
+                r.retain(|id| presets.contains(id));
+            }
+            s.refs.retain(|_, r| !r.is_empty());
+        }
+    }
+
+    // ---- Presets ------------------------------------------------------------------------
+
+    /// Valeurs d'un preset pour une fixture : les siennes, sinon celles d'une fixture du même
+    /// modèle et du même mode (même nombre de canaux).
+    pub fn preset_values(&self, p: &Preset, fixture: u32) -> Option<Vec<Option<u8>>> {
+        if let Some(v) = p.values.get(&fixture) {
+            return Some(v.clone());
+        }
+        let f = self.fixtures.iter().find(|x| x.id == fixture)?;
+        p.values.iter().find_map(|(id, v)| {
+            let o = self.fixtures.iter().find(|x| x.id == *id)?;
+            (o.def == f.def && o.mode == f.mode).then(|| v.clone())
+        })
+    }
+
+    /// Crée (id None) ou complète un preset avec des valeurs (déjà limitées à sa famille).
+    /// Un preset existant reçoit les nouvelles valeurs fixture par fixture, puis les scènes qui
+    /// l'utilisent sont mises à jour. Renvoie l'id.
+    pub fn preset_record(&mut self, id: Option<u32>, name: Option<String>, kind: PresetKind, values: Values) -> Result<u32, String> {
+        let values: Values = values.into_iter().filter(|(_, v)| v.iter().any(Option::is_some)).collect();
+        if values.is_empty() {
+            return Err("rien à enregistrer : aucune valeur de cette famille dans le programmer pour ces fixtures".into());
+        }
+        let name = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+        let id = match id.and_then(|id| self.presets.iter().position(|p| p.id == id)) {
+            Some(i) => {
+                let p = &mut self.presets[i];
+                if p.kind != kind {
+                    return Err("ce preset est d'une autre famille".into());
+                }
+                p.values.extend(values);
+                if let Some(n) = name {
+                    p.name = n;
+                }
+                p.id
+            }
+            None => {
+                let id = self.new_id();
+                let name = name.unwrap_or_else(|| format!("Preset {}", self.presets.iter().filter(|p| p.kind == kind).count() + 1));
+                self.presets.push(Preset { id, name, kind, values });
+                id
+            }
+        };
+        self.preset_propagate(id);
+        Ok(id)
+    }
+
+    /// Réécrit les valeurs d'un preset dans les scènes qui l'utilisent.
+    pub fn preset_propagate(&mut self, id: u32) {
+        let Some(p) = self.presets.iter().find(|p| p.id == id).cloned() else { return };
+        let mut updates = Vec::new();
+        for (si, s) in self.scenes.iter().enumerate() {
+            for (fid, refs) in &s.refs {
+                if refs.contains(&id) {
+                    if let Some(v) = self.preset_values(&p, *fid) {
+                        updates.push((si, *fid, v));
+                    }
+                }
+            }
+        }
+        for (si, fid, v) in updates {
+            let vals = self.scenes[si].values.entry(fid).or_insert_with(|| vec![None; v.len()]);
+            if vals.len() == v.len() {
+                for (slot, x) in vals.iter_mut().zip(v) {
+                    if x.is_some() {
+                        *slot = x;
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn preset_rename(&mut self, id: u32, name: &str) -> Result<(), String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("nom vide".into());
+        }
+        self.presets.iter_mut().find(|p| p.id == id).ok_or("preset introuvable")?.name = name.to_string();
+        Ok(())
+    }
+
+    /// Supprime un preset ; les scènes gardent leurs valeurs (sans lien avec le preset).
+    pub fn preset_delete(&mut self, id: u32) {
+        self.presets.retain(|p| p.id != id);
+        for s in &mut self.scenes {
+            for r in s.refs.values_mut() {
+                r.retain(|x| *x != id);
+            }
+            s.refs.retain(|_, r| !r.is_empty());
+        }
     }
 
     /// Zone d'intervention pan / tilt des fixtures (None = course complète).
@@ -916,6 +1108,7 @@ impl Show {
             let s = &mut self.scenes[i];
             s.values = values;
             s.effects = effects;
+            s.refs.clear(); // l'appelant renseigne les presets du nouveau contenu
             if let Some(n) = name {
                 s.name = n;
             }
@@ -923,7 +1116,7 @@ impl Show {
         }
         let id = self.new_id();
         let name = name.unwrap_or_else(|| format!("Scène {}", self.scenes.len() + 1));
-        self.scenes.push(Scene { id, name, values, folder, effects });
+        self.scenes.push(Scene { id, name, values, folder, effects, refs: BTreeMap::new() });
         self.sync_folders();
         Ok(id)
     }
@@ -946,6 +1139,9 @@ impl Show {
         }
         for c in &mut self.chasers {
             c.steps.retain(|s| *s != id);
+        }
+        for l in &mut self.cuelists {
+            l.cues.retain(|c| c.scene != id);
         }
         self.playbacks.retain(|p| p.target != Target::Scene(id));
         for t in &mut self.timelines {
@@ -1009,6 +1205,65 @@ impl Show {
         }
     }
 
+    // ---- Listes de cues -----------------------------------------------------------------
+
+    /// Crée (id None) ou remplace une liste de cues ; toutes ses scènes doivent exister.
+    pub fn cuelist_save(&mut self, id: Option<u32>, name: String, cues: Vec<Cue>, tracking: bool, wrap: bool, folder: Option<String>) -> Result<u32, String> {
+        let name = name.trim().to_string();
+        if name.is_empty() {
+            return Err("nom de liste vide".into());
+        }
+        if let Some(c) = cues.iter().find(|c| !self.scenes.iter().any(|s| s.id == c.scene)) {
+            return Err(format!("scène {} introuvable", c.scene));
+        }
+        if cues.len() > 999 {
+            return Err("999 cues au plus".into());
+        }
+        let cues: Vec<Cue> = cues
+            .into_iter()
+            .map(|mut c| {
+                c.fade_ms = c.fade_ms.min(MAX_MS);
+                c.delay_ms = c.delay_ms.min(MAX_MS);
+                c.follow_ms = c.follow_ms.map(|f| f.min(MAX_MS));
+                c.name = c.name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+                c
+            })
+            .collect();
+        let folder = folder.map(|f| folder_path(&f)).transpose()?;
+        if let Some(l) = id.and_then(|id| self.cuelists.iter_mut().find(|l| l.id == id)) {
+            l.name = name;
+            l.cues = cues;
+            l.tracking = tracking;
+            l.wrap = wrap;
+            if let Some(f) = folder {
+                l.folder = f;
+            }
+            return Ok(l.id);
+        }
+        let id = self.new_id();
+        self.cuelists.push(CueList { id, name, cues, tracking, wrap, folder: folder.unwrap_or_default() });
+        self.sync_folders();
+        Ok(id)
+    }
+
+    /// Supprime une liste de cues et ses playbacks.
+    pub fn cuelist_delete(&mut self, id: u32) {
+        self.cuelists.retain(|l| l.id != id);
+        self.playbacks.retain(|p| p.target != Target::CueList(id));
+        if self.start_target == Some(Target::CueList(id)) {
+            self.start_target = None;
+        }
+    }
+
+    /// La cible (scène, chaser, liste de cues) existe-t-elle ?
+    pub fn target_exists(&self, t: Target) -> bool {
+        match t {
+            Target::Scene(id) => self.scenes.iter().any(|s| s.id == id),
+            Target::Chaser(id) => self.chasers.iter().any(|c| c.id == id),
+            Target::CueList(id) => self.cuelists.iter().any(|c| c.id == id),
+        }
+    }
+
     // ---- Playbacks ----------------------------------------------------------------------
 
     /// Affecte (ou vide, target None) un emplacement de playback.
@@ -1031,12 +1286,8 @@ impl Show {
             self.playbacks.retain(|p| p.slot != slot);
             return Ok(());
         };
-        let ok = match target {
-            Target::Scene(id) => self.scenes.iter().any(|s| s.id == id),
-            Target::Chaser(id) => self.chasers.iter().any(|c| c.id == id),
-        };
-        if !ok {
-            return Err("scène ou chaser introuvable".into());
+        if !self.target_exists(target) {
+            return Err("scène, chaser ou liste de cues introuvable".into());
         }
         let prev = existing.map(|i| self.playbacks[i].clone());
         let pb = Playback {

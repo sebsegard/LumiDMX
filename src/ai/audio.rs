@@ -49,7 +49,8 @@ pub fn decode(path: &Path) -> Result<(Vec<f32>, u32), String> {
 }
 
 /// Filtre biquad (formules RBJ), passe-bas ou passe-haut, Q = 0,707.
-struct Biquad {
+/// Aussi utilisé par l'analyse du son en direct (`crate::sound`).
+pub(crate) struct Biquad {
     b: [f64; 3],
     a: [f64; 2],
     x: [f64; 2],
@@ -57,7 +58,7 @@ struct Biquad {
 }
 
 impl Biquad {
-    fn new(sr: u32, freq: f64, high: bool) -> Self {
+    pub(crate) fn new(sr: u32, freq: f64, high: bool) -> Self {
         let w = 2.0 * std::f64::consts::PI * freq / sr as f64;
         let (s, c) = w.sin_cos();
         let alpha = s / (2.0 * std::f64::consts::FRAC_1_SQRT_2);
@@ -65,7 +66,7 @@ impl Biquad {
         let b = if high { [(1.0 + c) / 2.0, -(1.0 + c), (1.0 + c) / 2.0] } else { [(1.0 - c) / 2.0, 1.0 - c, (1.0 - c) / 2.0] };
         Self { b: [b[0] / a0, b[1] / a0, b[2] / a0], a: [-2.0 * c / a0, (1.0 - alpha) / a0], x: [0.0; 2], y: [0.0; 2] }
     }
-    fn run(&mut self, v: f64) -> f64 {
+    pub(crate) fn run(&mut self, v: f64) -> f64 {
         let y = self.b[0] * v + self.b[1] * self.x[0] + self.b[2] * self.x[1] - self.a[0] * self.y[0] - self.a[1] * self.y[1];
         self.x = [v, self.x[0]];
         self.y = [y, self.y[0]];

@@ -8,14 +8,18 @@ http://localhost:8080 dans un navigateur, et on peut piloter depuis le PC, une t
 téléphone en même temps. Le show tourne dans le moteur, indépendamment des écrans.
 
 - **Sorties** : interface USB Open DMX (FTDI) et **Art-Net**, jusqu'à **8 univers**.
-- **Jeu** : programmer, scènes, chasers, playbacks, effets au tempo, boutons Strobe / Magic / Blinder.
+- **Jeu** : programmer, presets, scènes, chasers, listes de cues, playbacks, effets au tempo,
+  boutons Strobe / Magic / Blinder, bouton Reset.
+- **Son en direct** : tempo et bandes d'une entrée audio, qui pilotent effets et actions.
 - **Shows timecodés** : timelines sur une musique (MP3), enregistrement en live, enchaînement de morceaux.
+- **IA** : serveur MCP pour préparer un show avec un assistant (Claude, ChatGPT, Gemini…).
 - **Contrôle** : MIDI (Behringer BCF2000, Akai MPD218 fournis en modèles), raccourcis clavier,
   télécommande Android installable.
 - **3D** : rendu photométrique en temps réel (faisceaux dans la fumée, gobos, ombres, vue en lux),
   éditeur de plateau, enregistrement vidéo MP4.
 
-Fonctionnement interne : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Fonctionnement interne : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Nouveautés de chaque
+version : [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
@@ -32,15 +36,19 @@ Fonctionnement interne : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
   sort de la zone, quelle que soit la source), avec aperçu des limites sur les vrais projecteurs.
 
 ### Programmer
-- Sélection de fixtures et de groupes, intensité, couleur (roue de couleur, nuancier ; adaptée à
-  RGB, RGBW, CMY ou roue de couleurs), pan / tilt 16 bits sur pad XY, autres canaux avec leurs plages
+- Sélection de fixtures et de groupes, intensité, couleur (roue de couleur, nuancier avec ambre ;
+  adaptée à RGB, RGBW, CMY, LED ambre ou roue de couleurs), pan / tilt 16 bits sur pad XY, autres canaux avec leurs plages
   (strobe, gobos avec vignettes, prisme…).
 - **Cellules** des barres LED : couleur par cellule ou par motif (paires, impaires, moitiés…).
+- **Presets** de couleur, position, faisceau et intensité, valables pour les fixtures du même
+  modèle ; les scènes qui les utilisent suivent leurs modifications.
 - Le programmer passe devant les scènes ; « Enregistrer scène » le transforme en scène.
 
 ### Scènes, chasers, Live
 - **Scènes** (valeurs + effets éventuels) rangées en dossiers, **chasers** (maintien, fondu enchaîné,
-  boucle / aller-retour / aléatoire / une fois).
+  boucle / aller-retour / aléatoire / une fois), **listes de cues** (GO pas à pas, fondu, délai et
+  enchaînement par cue, suivi).
+- **Reset** (bandeau, télécommande) : tout arrêter et revenir à la scène de départ du projet.
 - **Page Live** : jusqu'à 8 pages de 8 × 16 playbacks, faders ou boutons, GO avec fondus, flash,
   pas suivant, « Tout relâcher » ; **masters de groupe**.
 - Fusion des couches : intensités en HTP (le plus fort gagne), autres paramètres en LTP (le dernier
@@ -52,7 +60,7 @@ Fonctionnement interne : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
   aléatoire) ; 4 effets par catégorie, préparés éteints puis allumés.
 - Durée en temps, amplitude, décalage entre fixtures, sens, niveau, couleurs ; ordre par sélection,
   par numéro FX ou par groupe ; Beam et Couleur agissent cellule par cellule sur les barres LED.
-- Tempo par saisie ou **TAP** ; effets enregistrables dans une scène.
+- Tempo par saisie, **TAP** ou **son en direct** (entrée audio) ; effets enregistrables dans une scène.
 - **Boutons rapides** Strobe, Magic (show automatique au tempo) et Blinder, avec groupes, mode
   maintenu ou bascule et vitesse réglables.
 
@@ -72,6 +80,14 @@ Fonctionnement interne : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
   canaux DMX, boutons rapides, timeline, enchaînement, master, blackout, TAP…
 - **Retour d'état** vers les faders motorisés et les LED, sans écho.
 - **Raccourcis clavier** avec les mêmes actions. Mappings enregistrés dans le projet.
+- **Son en direct** : niveau, graves, médiums, aigus, kick et temps d'une entrée audio, affectables
+  aux mêmes actions ; suivi automatique du tempo.
+
+### Assistants IA (MCP)
+- Serveur MCP intégré (`lumidmx --mcp`, ou `POST /mcp` en local) : un assistant analyse une
+  musique, crée scènes, presets, timelines et listes de cues, configure le patch, d'après le
+  matériel réel de l'utilisateur. Essai, retour arrière et **mode spectacle** (lecture seule).
+  Voir [docs/MCP.md](docs/MCP.md).
 
 ### Sorties DMX
 - **Open DMX USB** (puce FTDI FT232R) par le pilote FTDI **D2XX** ou un **port série**, 30 trames/s
@@ -181,6 +197,8 @@ décrit dans `Cargo.toml`).
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) : principe du moteur, calcul des trames couche par
   couche, effets, timeline, entrées / sorties, interface et 3D, avec schémas.
+- [docs/MCP.md](docs/MCP.md) : piloter LumiDMX avec un assistant IA (outils, connexion).
+- [CHANGELOG.md](CHANGELOG.md) : nouveautés de chaque version.
 - [CLAUDE.md](CLAUDE.md) : contexte de travail pour Claude Code (commandes, conventions, pièges).
 - Le code est commenté en français.
 
