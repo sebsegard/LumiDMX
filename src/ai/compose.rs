@@ -738,6 +738,7 @@ pub fn parse_shape(s: &str) -> Result<FxShape, String> {
         "rampe" => "ramp",
         "onoff" | "clignotant" => "onOff",
         "randomflash" | "flashaleatoire" => "randomFlash",
+        "1/2" | "alterne" | "alternance" | "pairimpair" => "alternate",
         "arcenciel" => "rainbow",
         "twocolors" | "deuxcouleurs" => "twoColors",
         "palettefade" | "palettefondu" => "paletteFade",
@@ -745,7 +746,7 @@ pub fn parse_shape(s: &str) -> Result<FxShape, String> {
         other => other,
     };
     serde_json::from_value(json!(canon)).map_err(|_| {
-        format!("forme « {s} » inconnue ; formes : circle, eight, panSweep, tiltSweep, wave, square (mouvement) ; pulse, chase, ramp, onOff, randomFlash, strobe (intensité) ; rainbow, twoColors, palette, paletteFade, randomColor (couleur)")
+        format!("forme « {s} » inconnue ; formes : circle, eight, panSweep, tiltSweep, wave, square (mouvement) ; pulse, chase, ramp, onOff, randomFlash, strobe, alternate (intensité) ; rainbow, twoColors, palette, paletteFade, randomColor (couleur)")
     })
 }
 
@@ -827,7 +828,7 @@ pub fn build_scene(ctx: &Ctx, looks: &[Value], effects: &[Value]) -> Result<Buil
         if specs.iter().filter(|s| s.shape.category() == cat).count() >= MAX_PER_CATEGORY {
             return Err(format!("{MAX_PER_CATEGORY} effets au plus par catégorie ({cat:?}) dans une scène"));
         }
-        specs.push(FxSpec { shape, fixtures: ok, params: p });
+        specs.push(FxSpec { shape, fixtures: ok, params: p, on: true });
     }
     warn.finish(ctx, &mut warnings);
     let writers: Vec<Writer> = writers.into_iter().filter(|w| w.vals.iter().any(Option::is_some)).collect();

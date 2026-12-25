@@ -195,6 +195,14 @@ sens, niveau, couleurs, ordre.
 - Allumer un effet éteint les effets de la même catégorie qui visent les mêmes fixtures.
 - Un effet peut être **enregistré dans une scène** (`FxSpec`) : il joue alors quand la scène joue,
   dosé par son niveau.
+- **Réglages en cours de scène** : l'onglet FX affiche les effets des scènes jouées par les
+  playbacks (événement `SceneFx`, calculé par `scene_fx_views`). `SceneFxAdjust` modifie une copie
+  (`State.scene_fx`, par scène) que le rendu utilise à la place de `scene.effects`
+  (`scene_effects`) ; elle est oubliée quand la scène s'éteint (`publish_levels`), ou écrite dans
+  la scène par `SceneFxSave` (`SceneFxReset` l'abandonne). Une copie qui ne correspond plus aux
+  effets de la scène (réenregistrée entre-temps) est ignorée (`scene_override`).
+- **« 1/2 »** (`Alternate`) : le rang de chaque élément dans l'ordre de l'effet (rang dense, calculé
+  dans `apply_effect`) décide de la moitié du cycle où il est allumé (pairs, puis impairs).
 
 ---
 

@@ -6,8 +6,9 @@
   // Lit dmx.fx, dmx.bpm, dmx.beat (témoin de temps), dmx.selection, dmx.patch, dmx.groups.
   // Le réglage de chaque effet est délégué à FxMedallion.
   import FxMedallion from './FxMedallion.svelte';
+  import SceneFxCard from './SceneFxCard.svelte';
   import { dmx, cmd, type FxCategory, type FixtureView } from './dmx.svelte';
-  import { CATEGORIES, SHAPES, SHAPE_LABEL, MAX_PER_CATEGORY, previewPath, colorPreview } from './fxshapes';
+  import { CATEGORIES, SHAPES, SHAPE_LABEL, MAX_PER_CATEGORY, previewPath, colorPreview, CAT_COLOR, categoryOf } from './fxshapes';
   import { groupActive, toggleGroup } from './shows';
 
   type Page = 'overview' | FxCategory;
@@ -48,6 +49,14 @@
   }
   // Texte en cours de saisie du BPM (vide = afficher la valeur du moteur).
   let bpmInput = $state('');
+
+  // Effets des scènes allumées par les playbacks (réglages temporaires, `sceneFx*`). Sur la page
+  // d'une catégorie, seuls ceux de cette catégorie.
+  let sceneFx = $derived(
+    dmx.sceneFx
+      .map((v) => ({ ...v, items: v.effects.map((spec, index) => ({ spec, index })).filter((x) => !cat || categoryOf(x.spec.shape) === cat) }))
+      .filter((v) => v.items.length),
+  );
 </script>
 
 <div class="fx">
@@ -55,7 +64,7 @@
     <nav class="pages">
       <button class={['pg', { on: page === 'overview' }]} onclick={() => (page = 'overview')}>Vue d'ensemble</button>
       {#each CATEGORIES as c}
-        <button class={['pg', { on: page === c.key }]} onclick={() => (page = c.key)}>
+        <button class={['pg', 'cat', { on: page === c.key }]} style:--cat={CAT_COLOR[c.key]} onclick={() => (page = c.key)}>
           {c.label}{#if count(c.key)}<span class="badge" title="allumés / en mémoire">{onCount(c.key)}/{count(c.key)}</span>{/if}
         </button>
       {/each}
@@ -87,11 +96,39 @@
     </button>
   </div>
 
+  {#if sceneFx.length}
+    <!-- Effets des scènes en cours (playbacks) : réglables pendant qu'elles jouent. -->
+    <section class="scenefx">
+      {#each sceneFx as v (v.scene)}
+        <div class="sfx">
+          <div class="sfxhead">
+            <span class="sfxtitle">Scène « {v.name} »</span>
+            <span class="meta">{Math.round(v.level * 100)} %</span>
+            {#if v.adjusted}
+              <span class="badge" title="Réglages modifiés : oubliés quand la scène s'éteint, sauf si vous les enregistrez">modifiée</span>
+              <span class="spacer"></span>
+              <button class="small" onclick={() => cmd({ t: 'sceneFxReset', scene: v.scene })}>Annuler</button>
+              <button class="small primary" onclick={() => cmd({ t: 'sceneFxSave', scene: v.scene })}>Enregistrer dans la scène</button>
+            {:else}
+              <span class="spacer"></span>
+              <span class="meta">réglages temporaires, oubliés à l'extinction</span>
+            {/if}
+          </div>
+          <div class="sfxcards">
+            {#each v.items as it (it.index)}
+              <SceneFxCard scene={v.scene} index={it.index} spec={it.spec} />
+            {/each}
+          </div>
+        </div>
+      {/each}
+    </section>
+  {/if}
+
   {#if cat === null}
     <!-- Vue d'ensemble -->
     <div class="overview">
       {#each CATEGORIES as c (c.key)}
-        <section class="col">
+        <section class="col" style:--cat={CAT_COLOR[c.key]}>
           <div class="colhead">
             <button class="coltitle" onclick={() => (page = c.key)} title="Ouvrir la page {c.label}">{c.label} ›</button>
             <span class="meta">{onCount(c.key)} ON · {count(c.key)}/{MAX_PER_CATEGORY}</span>
@@ -131,7 +168,7 @@
       {/each}
     </section>
 
-    <section class="pads">
+    <section class="pads" style:--cat={CAT_COLOR[cat]}>
       {#each SHAPES[cat] as s (s.shape)}
         <button
           class={['pad', { active: dmx.fx.some((e) => e.category === cat && e.on && e.shape === s.shape) }]}
@@ -202,6 +239,16 @@
     background: var(--accent);
     color: #111;
   }
+  /* Catégories : couleur repère (CAT_COLOR) en soulignement, en fond quand la page est ouverte. */
+  .pg.cat {
+    box-shadow: inset 0 -3px var(--cat);
+    color: var(--cat);
+  }
+  .pg.cat.on {
+    background: var(--cat);
+    color: #111;
+    box-shadow: none;
+  }
   .badge {
     margin-left: 6px;
     font: 11px var(--mono);
@@ -254,6 +301,46 @@
   .spacer {
     flex: 1;
   }
+  .scenefx {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .sfx {
+    border: 1px solid var(--accent);
+    border-radius: 10px;
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    background: #f5a6230d;
+  }
+  .sfxhead {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .sfxhead .meta {
+    flex: none;
+  }
+  .sfxtitle {
+    font-weight: 700;
+  }
+  .sfxhead .badge {
+    background: var(--accent);
+    color: #111;
+  }
+  .primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #111;
+    font-weight: 600;
+  }
+  .sfxcards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 8px;
+  }
   .overview {
     display: grid;
     grid-template-columns: repeat(3, minmax(240px, 1fr));
@@ -276,6 +363,7 @@
     padding: 0;
     font-size: 16px;
     font-weight: 700;
+    color: var(--cat);
   }
   .meta {
     flex: 1;
@@ -341,7 +429,7 @@
   }
   .pad path {
     fill: none;
-    stroke: var(--accent);
+    stroke: var(--cat, var(--accent));
     stroke-width: 3;
     stroke-linejoin: round;
   }

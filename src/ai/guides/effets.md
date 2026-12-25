@@ -9,7 +9,7 @@ niveau.
 | Catégorie | Formes | Agit sur | Fixtures concernées |
 |---|---|---|---|
 | Mouvement | `circle`, `eight`, `panSweep`, `tiltSweep`, `wave`, `square` | pan / tilt | têtes mobiles, barres motorisées |
-| Intensité | `pulse`, `chase`, `ramp`, `onOff`, `randomFlash`, `strobe` | intensité | toutes celles qui émettent |
+| Intensité | `pulse`, `chase`, `ramp`, `onOff`, `randomFlash`, `strobe`, `alternate` | intensité | toutes celles qui émettent |
 | Couleur | `rainbow`, `twoColors`, `palette`, `paletteFade`, `randomColor` | couleur | mélange RGB ou CMY seulement (pas les roues) |
 
 - **4 effets au plus par catégorie** dans une scène.
@@ -46,6 +46,9 @@ niveau.
 - `ramp` : montée progressive puis coupure.
 - `onOff` : allumé la moitié du cycle, éteint l'autre.
 - `randomFlash` : flashs au hasard (fixtures et cycles différents).
+- `alternate` (« 1/2 ») : appareils 1, 3, 5… allumés pendant la première moitié du cycle, 2, 4, 6…
+  pendant la seconde. Avec `beats` 2 (défaut) : un temps chacun. Sur une barre à cellules, les
+  cellules alternent. Laisser `spread` à 0.
 - `strobe` : flash bref (20 % du cycle). Pour un vrai strobe rapide, préférer le bouton rapide
   Strobe en clip (`quick: "strobe"`), réglé par l'utilisateur.
 

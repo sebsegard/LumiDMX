@@ -56,6 +56,9 @@ pub enum FxShape {
     OnOff,
     RandomFlash,
     Strobe,
+    /// « 1/2 » : appareils 1, 3, 5… allumés sur la première moitié du cycle, 2, 4, 6… sur la
+    /// seconde (un temps chacun avec le cycle par défaut de 2 temps).
+    Alternate,
     // Couleur
     Rainbow,
     TwoColors,
@@ -69,7 +72,7 @@ impl FxShape {
         use FxShape::*;
         match self {
             Circle | Eight | PanSweep | TiltSweep | Wave | Square => FxCategory::Move,
-            Pulse | Chase | Ramp | OnOff | RandomFlash | Strobe => FxCategory::Beam,
+            Pulse | Chase | Ramp | OnOff | RandomFlash | Strobe | Alternate => FxCategory::Beam,
             Rainbow | TwoColors | Palette | PaletteFade | RandomColor => FxCategory::Color,
         }
     }
@@ -86,6 +89,7 @@ impl FxShape {
             OnOff => (1.0, 1.0, 0.5),
             RandomFlash => (0.5, 1.0, 0.0),
             Strobe => (0.25, 1.0, 0.0),
+            Alternate => (2.0, 1.0, 0.0),
             Rainbow => (16.0, 1.0, 1.0),
             TwoColors => (2.0, 1.0, 0.5),
             Palette => (4.0, 1.0, 0.0),
@@ -149,6 +153,37 @@ fn yes() -> bool {
 }
 
 impl FxParams {
+    /// Applique les réglages présents dans `p` (la forme est traitée par l'appelant), puis borne.
+    pub fn apply_patch(&mut self, p: &FxPatch) {
+        if let Some(v) = p.beats {
+            self.beats = v;
+        }
+        if let Some(v) = p.size {
+            self.size = v;
+        }
+        if let Some(v) = p.spread {
+            self.spread = v;
+        }
+        if let Some(v) = p.reverse {
+            self.reverse = v;
+        }
+        if let Some(v) = p.level {
+            self.level = v;
+        }
+        if let Some(c) = &p.colors {
+            self.colors = c.clone();
+        }
+        if let Some(v) = p.fine {
+            self.fine = v;
+        }
+        if let Some(v) = p.order {
+            self.order = v;
+        }
+        self.sanitize();
+    }
+}
+
+impl FxParams {
     /// Ramène les réglages dans leurs bornes (valeurs venant de l'interface ou d'un fichier).
     pub(crate) fn sanitize(&mut self) {
         self.beats = self.beats.clamp(0.125, 64.0);
@@ -195,6 +230,9 @@ pub struct FxPatch {
     pub colors: Option<Vec<[u8; 3]>>,
     pub fine: Option<bool>,
     pub order: Option<FxOrder>,
+    /// Effet de scène seulement (`SceneFxAdjust`) : allumé / éteint. Les effets live, eux, se
+    /// basculent par `FxToggle`.
+    pub on: Option<bool>,
 }
 
 /// Gestionnaire des effets live et du tempo global (un seul, possédé par le moteur).
@@ -336,28 +374,7 @@ impl FxEngine {
             e.params.sanitize();
             e.phase *= old / e.params.beats as f64;
         }
-        if let Some(v) = p.size {
-            e.params.size = v;
-        }
-        if let Some(v) = p.spread {
-            e.params.spread = v;
-        }
-        if let Some(v) = p.reverse {
-            e.params.reverse = v;
-        }
-        if let Some(v) = p.level {
-            e.params.level = v;
-        }
-        if let Some(c) = p.colors {
-            e.params.colors = c;
-        }
-        if let Some(v) = p.fine {
-            e.params.fine = v;
-        }
-        if let Some(v) = p.order {
-            e.params.order = v;
-        }
-        e.params.sanitize();
+        e.params.apply_patch(&FxPatch { beats: None, shape: None, ..p });
         Ok(())
     }
 
@@ -417,12 +434,19 @@ pub struct FxSpec {
     pub shape: FxShape,
     pub fixtures: Vec<u32>,
     pub params: FxParams,
+    /// Éteint : l'effet reste dans la scène mais ne joue pas (ON/OFF de la fenêtre FX).
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub on: bool,
+}
+
+fn is_true(b: &bool) -> bool {
+    *b
 }
 
 impl Effect {
     /// Copie figée de l'effet, pour l'enregistrer dans une scène.
     pub fn spec(&self) -> FxSpec {
-        FxSpec { shape: self.shape, fixtures: self.fixtures.clone(), params: self.params.clone() }
+        FxSpec { shape: self.shape, fixtures: self.fixtures.clone(), params: self.params.clone(), on: true }
     }
 }
 
@@ -435,7 +459,7 @@ impl FxEngine {
             e.params.sanitize();
             e.phase = self.beat / e.params.beats as f64;
         }
-        self.set_on(id, Some(true))?;
+        self.set_on(id, Some(spec.on))?;
         Ok(id)
     }
 }
@@ -504,6 +528,11 @@ pub fn beam_w(shape: FxShape, p: f32, i: usize, cycle: i64) -> f32 {
         FxShape::Strobe => {
             if p < 0.2 { 1.0 } else { 0.0 }
         }
+        // `i` = rang de l'élément dans l'ordre de l'effet (calculé par le moteur) : les rangs
+        // pairs (appareils 1, 3…) sur la première moitié, les impairs (2, 4…) sur la seconde.
+        FxShape::Alternate => {
+            if (i % 2 == 0) == (p < 0.5) { 1.0 } else { 0.0 }
+        }
         _ => 1.0,
     }
 }
@@ -557,6 +586,10 @@ mod tests {
         assert!(x.abs() < 1e-5 && (y - 1.0).abs() < 1e-5);
         assert_eq!(move_xy(FxShape::Square, 0.0), (-1.0, -1.0));
         assert!((beam_w(FxShape::Pulse, 0.5, 0, 0) - 1.0).abs() < 1e-5);
+        // « 1/2 » : rangs pairs sur la 1re moitié, impairs sur la 2de.
+        let alt = |p, i| beam_w(FxShape::Alternate, p, i, 0);
+        assert_eq!((alt(0.1, 0), alt(0.1, 1), alt(0.1, 2), alt(0.1, 3)), (1.0, 0.0, 1.0, 0.0));
+        assert_eq!((alt(0.7, 0), alt(0.7, 1), alt(0.7, 2), alt(0.7, 3)), (0.0, 1.0, 0.0, 1.0));
         assert_eq!(color_at(FxShape::Rainbow, 0.0, 0, 0, &[]), [255, 0, 0]);
         let fade = color_at(FxShape::PaletteFade, 0.25, 0, 0, &[[0, 0, 0], [255, 255, 255]]);
         assert_eq!(fade, [128, 128, 128]);

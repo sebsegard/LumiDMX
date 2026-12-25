@@ -56,11 +56,13 @@ version : [CHANGELOG.md](CHANGELOG.md).
 
 ### Effets au tempo
 - **Move** (cercle, huit, balayages, vague, carré), **Beam** (pulsation, chenillard, rampe, on/off,
-  flashs aléatoires, strobe), **Couleur** (arc-en-ciel, deux couleurs, palette, palette fondue,
+  flashs aléatoires, strobe, 1/2), **Couleur** (arc-en-ciel, deux couleurs, palette, palette fondue,
   aléatoire) ; 4 effets par catégorie, préparés éteints puis allumés.
 - Durée en temps, amplitude, décalage entre fixtures, sens, niveau, couleurs ; ordre par sélection,
   par numéro FX ou par groupe ; Beam et Couleur agissent cellule par cellule sur les barres LED.
-- Tempo par saisie, **TAP** ou **son en direct** (entrée audio) ; effets enregistrables dans une scène.
+- Tempo par saisie, **TAP** (aussi dans le bandeau) ou **son en direct** (entrée audio) ; effets
+  enregistrables dans une scène, puis **réglables pendant que la scène joue** (ON/OFF, niveau,
+  cycle…), temporairement ou enregistrés dans la scène.
 - **Boutons rapides** Strobe, Magic (show automatique au tempo) et Blinder, avec groupes, mode
   maintenu ou bascule et vitesse réglables.
 

@@ -13,6 +13,17 @@ export const CATEGORIES:{ key: FxCategory; label: string }[] = [
   { key: 'color', label: 'Couleur' },
 ];
 
+/** Couleur repère de chaque catégorie (onglets, médaillons, cartes d'effets de scène). */
+export const CAT_COLOR: Record<FxCategory, string> = {
+  move: '#4aa8ff',
+  beam: '#ffb020',
+  color: '#e05cff',
+};
+
+/** Catégorie d'une forme. */
+export const categoryOf = (shape: FxShape): FxCategory =>
+  (Object.keys(SHAPES) as FxCategory[]).find((c) => SHAPES[c].some((s) => s.shape === shape)) ?? 'beam';
+
 /** Formes proposées par catégorie (libellés français). */
 export const SHAPES:Record<FxCategory, { shape: FxShape; label: string }[]> = {
   move: [
@@ -30,6 +41,7 @@ export const SHAPES:Record<FxCategory, { shape: FxShape; label: string }[]> = {
     { shape: 'onOff', label: 'On / Off' },
     { shape: 'randomFlash', label: 'Flashs aléatoires' },
     { shape: 'strobe', label: 'Strobe' },
+    { shape: 'alternate', label: '1/2' },
   ],
   color: [
     { shape: 'rainbow', label: 'Arc-en-ciel' },
@@ -73,6 +85,8 @@ export function beamW(shape: FxShape, p: number, i = 0, cycle = 0): number {
     case 'onOff': return p < 0.5 ? 1 : 0;
     case 'randomFlash': return ((Math.sin(i * 12.9898 + cycle * 78.233) * 43758.5453) % 1 + 1) % 1 > 0.6 && p < 0.5 ? 1 : 0;
     case 'strobe': return p < 0.2 ? 1 : 0;
+    // 1/2 : rangs pairs (appareils 1, 3…) sur la 1re moitié, impairs (2, 4…) sur la 2de.
+    case 'alternate': return (i % 2 === 0) === (p < 0.5) ? 1 : 0;
     default: return 1;
   }
 }

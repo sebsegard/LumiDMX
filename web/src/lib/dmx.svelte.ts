@@ -75,11 +75,15 @@ export interface PbState { slot: number; level: number; step: number; flash: boo
 export type FxCategory = 'move' | 'beam' | 'color';
 export type FxShape =
   | 'circle' | 'eight' | 'panSweep' | 'tiltSweep' | 'wave' | 'square'
-  | 'pulse' | 'chase' | 'ramp' | 'onOff' | 'randomFlash' | 'strobe'
+  | 'pulse' | 'chase' | 'ramp' | 'onOff' | 'randomFlash' | 'strobe' | 'alternate'
   | 'rainbow' | 'twoColors' | 'palette' | 'paletteFade' | 'randomColor';
 export type FxOrder = 'list' | 'number' | 'group';
 /** Réglages d'un effet : période en temps, amplitude, décalage entre fixtures (spread), sens, niveau, couleurs, ordre. */
 export interface FxParams { beats: number; size: number; spread: number; reverse: boolean; level: number; colors: [number, number, number][]; fine: boolean; order?: FxOrder }
+/** Effet enregistré dans une scène. */
+export interface FxSpec { shape: FxShape; fixtures: number[]; params: FxParams; on?: boolean }
+/** Scène allumée par un playback, avec ses effets tels qu'ils jouent (réglages temporaires compris). */
+export interface SceneFxView { scene: number; name: string; level: number; adjusted: boolean; effects: FxSpec[] }
 /** Action déclenchable par une commande MIDI ou une touche clavier (exécutée par le moteur). */
 export type MidiAction =
   | { type: 'playbackLevel' | 'playbackGo' | 'playbackFlash' | 'playbackNext'; index: number }
@@ -131,6 +135,8 @@ export const dmx = $state({
   /** État des playbacks par emplacement. */
   pb: {} as Record<number, PbState>,
   fx: [] as Effect[],
+  /** Effets des scènes jouées par les playbacks (réglables en cours de scène). */
+  sceneFx: [] as SceneFxView[],
   live: { rows: 1, cols: 8, faders: true } as LiveLayout,
   midi: { page: 0, learning: null as MidiAction | null, inputs: [] as string[], outputs: [] as string[] },
   midiMaps: [] as MidiMap[],
@@ -280,6 +286,7 @@ export function connect() {
         dmx.fx = m.effects;
         dmx.bpm = m.bpm;
         break;
+      case 'sceneFx': dmx.sceneFx = m.list; break;
       case 'beat': dmx.beat = m.n; break;
       case 'live': dmx.live = m.layout; break;
       case 'midiState': dmx.midi = { page: m.page, learning: m.learning, inputs: m.inputs, outputs: m.outputs }; break;

@@ -4,7 +4,7 @@
   //  - /?remote : télécommande tactile pour téléphone (RemoteApp) ;
   //  - sinon    : console complète = bandeau + une vue par onglet.
   // Le bandeau porte les commandes globales : nom du projet (clic = enregistrer),
-  // état des sorties DMX (ouvre OutputPanel), grand master (live 'master'),
+  // état des sorties DMX (ouvre OutputPanel), TAP tempo (cmd 'tap'), sur une seule ligne,
   // boutons rapides Strobe/Magic/Blinder, Reset (ResetButton), Blackout (cmd 'blackout') et QR code téléphone.
   // L'onglet courant est reflété dans l'ancre de l'URL (#live, #fx…) pour survivre au rechargement.
   // connect() ouvre ici l'unique WebSocket partagée par toutes les vues (via dmx.svelte.ts).
@@ -20,7 +20,7 @@
   // Vues 3D chargées à la demande (Three.js pèse lourd pour le téléphone).
   const loadStage = () => import('./lib/StageView.svelte');
   const loadViz = () => import('./lib/VizWindow.svelte');
-  import { dmx, connect, cmd, live } from './lib/dmx.svelte';
+  import { dmx, connect, cmd } from './lib/dmx.svelte';
   import { saveProject } from './lib/project';
   import { onKeyDown, onKeyUp } from './lib/keys';
   import RemoteApp from './lib/RemoteApp.svelte';
@@ -118,17 +118,18 @@
     {/if}
   </button>
   <div class="spacer"></div>
-  <label class="master" title="Grand master (intensités)">
-    <span>Master</span>
-    <input
-      type="range"
-      min="0"
-      max="255"
-      value={dmx.master}
-      oninput={(e) => live('master', { t: 'master', v: +e.currentTarget.value })}
-    />
-    <span class="mono">{Math.round((dmx.master / 255) * 100)}%</span>
-  </label>
+  <!-- Tempo des effets : tapez en rythme (le voyant clignote sur le temps). Réglage fin dans FX. -->
+  <button class="tap" title="Tapez en rythme pour régler le tempo des effets (réglage fin : onglet FX)" onpointerdown={() => cmd({ t: 'tap' })}>
+    <span class={['beat', { odd: dmx.beat % 2 === 1 }]}></span>
+    <b>TAP</b>
+    <span class="mono">{dmx.bpm.toFixed(0)}</span>
+  </button>
+  {#if dmx.master < 255}
+    <!-- Le grand master n'a plus de fader ici (télécommande, MIDI) : témoin s'il est baissé. -->
+    <button class="gm" title="Grand master baissé (télécommande ou MIDI) — cliquer pour le remettre à 100 %" onclick={() => cmd({ t: 'master', v: 255 })}>
+      Master {Math.round((dmx.master / 255) * 100)}%
+    </button>
+  {/if}
   <QuickButtons />
   <ResetButton />
   <button class={['danger', { on: dmx.blackout }]} onclick={() => cmd({ t: 'blackout', on: !dmx.blackout })}>
@@ -174,10 +175,15 @@
   header {
     display: flex;
     align-items: center;
-    gap: 14px;
-    padding: 8px 14px;
+    gap: 10px;
+    padding: 8px 12px;
     border-bottom: 1px solid var(--line);
-    flex-wrap: wrap;
+    /* Une seule ligne : l'état des sorties se réduit d'abord à ses voyants ; sur écran étroit, les
+       onglets défilent horizontalement. */
+    flex-wrap: nowrap;
+  }
+  header > :global(*) {
+    flex-shrink: 0;
   }
   .brand {
     font-weight: 700;
@@ -209,11 +215,20 @@
   }
   .tabs {
     display: flex;
-    gap: 4px;
+    gap: 2px;
+    flex-shrink: 1 !important;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .tabs::-webkit-scrollbar {
+    display: none;
   }
   .tab {
     border-color: transparent;
     background: transparent;
+    padding: 7px 10px;
+    white-space: nowrap;
   }
   .tab.on {
     background: var(--panel);
@@ -229,7 +244,9 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    max-width: 40ch;
+    max-width: 32ch;
+    flex-shrink: 50 !important; /* se réduit bien avant les onglets */
+    min-width: 34px;
     background: transparent;
     border-color: transparent;
     padding: 4px 6px;
@@ -256,22 +273,51 @@
     background: var(--warn);
   }
   .spacer {
-    flex: 1;
+    flex: 1 1 0;
+    min-width: 0;
   }
-  .master {
+  .gm {
+    border-color: var(--master);
+    color: var(--master);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .tap {
     display: flex;
     align-items: center;
-    gap: 8px;
-    font-size: 13px;
-    color: var(--muted);
+    gap: 7px;
+    flex: none;
+    touch-action: manipulation;
   }
-  .master input {
-    width: 140px;
-    accent-color: var(--master);
+  .tap b {
+    letter-spacing: 0.08em;
+  }
+  .tap:active {
+    background: var(--accent);
+    color: #111;
+  }
+  .beat {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--accent);
+    animation: flash 0.25s ease-out;
+  }
+  /* Deux animations identiques : changer de nom à chaque temps relance l'animation. */
+  .beat.odd {
+    animation-name: flash2;
+  }
+  @keyframes flash {
+    from { box-shadow: 0 0 0 5px #f5a62366; background: #fff; }
+  }
+  @keyframes flash2 {
+    from { box-shadow: 0 0 0 5px #f5a62366; background: #fff; }
   }
   .mono {
     font-family: var(--mono);
-    width: 4ch;
+    font-size: 12px;
+    color: var(--muted);
+    width: 3ch;
     text-align: right;
   }
   .phone {
@@ -303,33 +349,43 @@
     max-width: 90vw;
     z-index: 10;
   }
-  @media (max-width: 1200px) {
-    header {
-      gap: 8px;
-    }
-    .brand,
-    .master > span:first-child {
+  @media (max-width: 1600px) {
+    .brand {
       display: none;
     }
-    .master input {
-      width: 100px;
-    }
-    .status {
-      max-width: 14ch;
+  }
+  @media (max-width: 1450px) {
+    header {
+      gap: 8px;
     }
     .status > span:not(.dot) {
       display: none;
     }
     .tab {
-      padding: 7px 9px;
+      padding: 7px 8px;
+    }
+  }
+  /* Écran étroit : onglets resserrés ; s'il manque encore de la place, ils défilent. */
+  @media (max-width: 1300px) {
+    header {
+      gap: 6px;
+      padding: 6px 8px;
+    }
+    header :global(button) {
+      padding: 6px 8px;
+      font-size: 13px;
+    }
+    .tab {
+      padding: 6px 7px;
     }
   }
   @media (max-width: 800px) {
     header {
-      gap: 8px;
+      gap: 6px;
+      padding: 6px 8px;
     }
-    .master input {
-      width: 90px;
+    .tap .mono {
+      display: none;
     }
   }
 </style>

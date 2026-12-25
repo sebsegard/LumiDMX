@@ -3,6 +3,43 @@
 Les nouveautés de LumiDMX, de la plus récente à la plus ancienne. Le [README](README.md) donne
 la synthèse des fonctions ; ce fichier détaille ce qui change d'une version à l'autre.
 
+## 0.3.0 (25 décembre 2026)
+
+### Interface
+
+- Bandeau sur une seule ligne. Le fader du grand master y est remplacé par un bouton **TAP**
+  (tempo des effets, avec le voyant du temps et le BPM). Le grand master reste réglable depuis la
+  télécommande et en MIDI ; s'il est baissé, un témoin « Master xx % » apparaît dans le bandeau
+  (clic : retour à 100 %).
+- Live : la page de playbacks affichée est retenue quand on change d'onglet.
+
+### Effets
+
+- L'onglet **FX** montre les effets des scènes allumées par les playbacks, réglables pendant
+  qu'elles jouent (niveau, forme, cycle, profondeur, décalage, sens). Ces réglages sont
+  temporaires, oubliés quand la scène s'éteint, sauf avec « Enregistrer dans la scène »
+  (« Annuler » revient aux réglages de la scène). Chaque effet de scène a un bouton **ON/OFF**
+  pour le couper un moment.
+- Une **couleur par type d'effet** (Move bleu, Beam ambre, Couleur rose) : onglets de la page FX,
+  médaillons et cartes d'effets de scène.
+- Nouvel effet Beam **« 1/2 »** : appareils 1, 3, 5… allumés sur un temps, 2, 4, 6… sur le
+  suivant (cycle de 2 temps par défaut ; sur une barre, les cellules alternent). Suit l'ordre de
+  l'effet (liste, numéro FX ou groupe). Disponible aussi pour les assistants IA (`alternate`).
+
+### Timeline
+
+- La forme d'onde garde la longueur du show : sur un morceau court, elle n'est plus étirée sur
+  toute la largeur de l'écran (on croyait voir de la musique après la fin).
+- En chargeant une musique, la durée du show s'arrête à la fin réelle du son, sans le silence qui
+  termine souvent les MP3 : la lecture s'arrête avec la musique (de même avec l'outil MCP
+  `save_timeline`).
+
+### Installateurs
+
+- macOS : l'image disque `.dmg` contient bien l'application (elle était vide en 0.1.1 et 0.2.0 :
+  sur un disque insensible à la casse, le lanceur `LumiDMX` écrasait le programme `lumidmx`,
+  renommé `lumidmx-engine`). L'image est maintenant vérifiée à la fabrication.
+
 ## 0.2.0 (24 décembre 2026)
 
 ### Programmer

@@ -85,6 +85,17 @@
   // Forme d'onde : décodée dans le navigateur (affichage seulement ; le son sort du PC du moteur).
   let peaks = $state<Float32Array | null>(null);
   const PEAKS_PER_SEC = 100;
+  /** Fin réelle du son (secondes) : dernier échantillon au-dessus de 1 % du maximum, plus 0,3 s
+   *  de marge. Beaucoup de MP3 finissent par plusieurs secondes de silence : le show (et son arrêt
+   *  automatique) s'arrête alors avec la musique, pas au bout du fichier. */
+  function soundEnd(data: Float32Array, rate: number, total: number): number {
+    let max = 0;
+    for (let i = 0; i < data.length; i += 8) max = Math.max(max, Math.abs(data[i]));
+    if (max <= 0) return total;
+    let i = data.length - 1;
+    while (i > 0 && Math.abs(data[i]) < max * 0.01) i--;
+    return Math.max(1, Math.min(total, i / rate + 0.3));
+  }
   let decoded = '';
   $effect(() => {
     const name = tl?.audio ?? '';
@@ -111,7 +122,7 @@
         peaks = p;
         if (fitDurationFor === name && tl) {
           fitDurationFor = '';
-          update({ duration: Math.round(audio.duration * 100) / 100 });
+          update({ duration: Math.round(soundEnd(data, audio.sampleRate, audio.duration) * 100) / 100 });
         }
       } catch {
         showError('Forme d’onde indisponible (fichier illisible par le navigateur).');
@@ -482,7 +493,8 @@
           {/each}
         </div>
         <div class="wave" role="presentation" onpointerdown={scrubDown} onpointermove={scrubMove} onpointerup={() => (scrubbing = false)}>
-          <canvas bind:this={canvas}></canvas>
+          <!-- Largeur = durée du show (pas 100 % : la zone s'élargit à la fenêtre quand le show est court). -->
+          <canvas bind:this={canvas} style:width="{width}px"></canvas>
           {#if !tl.audio}<span class="nowave">Pas de musique : le show suit l'horloge interne.</span>{/if}
         </div>
         <div class="lanes" style:height="{lanes * LANE_H}px">
@@ -772,7 +784,6 @@
     touch-action: none;
   }
   .wave canvas {
-    width: 100%;
     height: 100%;
     display: block;
   }

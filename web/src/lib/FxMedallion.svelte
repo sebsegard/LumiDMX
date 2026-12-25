@@ -4,7 +4,7 @@
   // Commandes : `fxToggle` (ON/OFF), `fxUpdate` (patch partiel des paramètres ; via live()
   // pour les curseurs), `fxStop` (suppression). L'effet affiché vient de dmx.fx.
   import { dmx, cmd, live, type Effect, type FxCategory } from './dmx.svelte';
-  import { SHAPE_LABEL, BEATS, beatLabel, COLOR_CHOICES, previewPath, colorPreview, rgbCss } from './fxshapes';
+  import { SHAPE_LABEL, BEATS, beatLabel, COLOR_CHOICES, previewPath, colorPreview, rgbCss, CAT_COLOR } from './fxshapes';
 
   interface Props {
     category: FxCategory;
@@ -47,7 +47,7 @@
 {#if effect}
   {@render filled(effect)}
 {:else}
-  <div class={['med', 'empty', { compact }]}>
+  <div class={['med', 'empty', { compact }]} style:--cat={CAT_COLOR[category]}>
     <div class="head"><span class="num">FX {slot + 1}</span><span class="free">libre</span></div>
     {#if compact}
       <button class="add" onclick={onopen}>+ Ajouter</button>
@@ -58,7 +58,7 @@
 {/if}
 
 {#snippet filled(e: Effect)}
-  <div class={['med', { compact, on: e.on }]}>
+  <div class={['med', { compact, on: e.on }]} style:--cat={CAT_COLOR[category]}>
     <div class="head">
       <span class="num">FX {slot + 1}</span>
       {#if category === 'color'}
@@ -144,7 +144,8 @@
   .med {
     background: var(--panel);
     border: 1px solid var(--line);
-    border-left: 4px solid var(--line);
+    /* Couleur repère de la catégorie (atténuée quand l'effet est éteint). */
+    border-left: 4px solid color-mix(in srgb, var(--cat) 35%, transparent);
     border-radius: 10px;
     padding: 10px 12px;
     display: flex;
@@ -153,8 +154,8 @@
     min-width: 0;
   }
   .med.on {
-    border-left-color: var(--ok);
-    box-shadow: inset 0 0 0 1px #30a46c44;
+    border-left-color: var(--cat);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cat) 30%, transparent);
   }
   .med.empty {
     border-style: dashed;
@@ -172,7 +173,7 @@
   }
   .num {
     font: 600 11px var(--mono);
-    color: var(--muted);
+    color: var(--cat);
     flex: none;
   }
   .free {
@@ -186,7 +187,7 @@
   }
   .prev path {
     fill: none;
-    stroke: var(--accent);
+    stroke: var(--cat);
     stroke-width: 5;
     stroke-linejoin: round;
   }

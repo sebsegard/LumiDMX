@@ -36,13 +36,13 @@
 
 use crate::dmx::artnet::{ArtNetConfig, ArtNetStatus};
 use crate::fixture::{qxf, Attr, EditDef, Library, LibraryEntry};
-use crate::fx::{self, Effect, FxCategory, FxEngine, FxPatch, FxShape};
+use crate::fx::{self, Effect, FxCategory, FxEngine, FxPatch, FxShape, FxSpec};
 use crate::midimap::{self, KeyMap, MidiAction, MidiMap, MidiMsg, MsgKind};
 use crate::playback::{PbState, Playbacks};
 use crate::timeline::{Clip, ClipTarget, Setlist, Timeline, TimelinePatch};
 use crate::project::{self, ProjectInfo};
 use crate::show::{
-    self, ButtonMode, Chaser, ChaserMode, FixtureView, Group, ItemKind, LiveLayout, Playback, Preset, PresetKind, QuickButton, QuickConfig, QuickKind, Resolved, SceneSummary,
+    self, ButtonMode, Chaser, ChaserMode, FixtureView, Group, ItemKind, LiveLayout, Playback, Preset, PresetKind, QuickButton, QuickConfig, QuickKind, Resolved, Scene, SceneSummary,
     Show, Target,
 };
 use serde::{Deserialize, Serialize};
@@ -102,6 +102,8 @@ pub enum Event {
     PlaybackState { list: Vec<PbState> },
     /// Effets live en cours et tempo.
     Fx { effects: Vec<Effect>, bpm: f32 },
+    /// Effets des scènes jouées par les playbacks (avec leurs réglages temporaires), si changement.
+    SceneFx { list: Vec<SceneFxView> },
     /// Nouveau temps (pour le témoin de tempo).
     Beat { n: u64 },
     /// Contrôleurs détectés, page MIDI, action en attente d'apprentissage.
@@ -263,6 +265,12 @@ pub enum Command {
     /// Démarre un effet sur ces fixtures (par défaut : la sélection).
     FxStart { shape: FxShape, fixtures: Option<Vec<u32>> },
     FxUpdate { id: u32, patch: FxPatch },
+    /// Réglage temporaire de l'effet n° `index` d'une scène allumée (oublié à son extinction).
+    SceneFxAdjust { scene: u32, index: usize, patch: FxPatch },
+    /// Enregistre les réglages temporaires dans la scène.
+    SceneFxSave { scene: u32 },
+    /// Abandonne les réglages temporaires (retour aux effets de la scène).
+    SceneFxReset { scene: u32 },
     /// Supprime un effet.
     FxStop { id: u32 },
     /// Supprime tous les effets (d'une catégorie, ou tous).
@@ -477,6 +485,11 @@ struct State {
     pb_sent: Vec<PbState>,
     /// Effets live (et tempo partagé).
     fx: FxEngine,
+    /// Réglages temporaires des effets d'une scène jouée par un playback (copie modifiée de
+    /// `scene.effects`) ; oubliés quand la scène s'éteint, sauf « enregistrer dans la scène ».
+    scene_fx: HashMap<u32, Vec<FxSpec>>,
+    /// Dernier état diffusé par `SceneFx` (n'envoyer qu'en cas de changement).
+    scene_fx_sent: Vec<SceneFxView>,
     /// Dernier numéro de temps diffusé (événement `Beat`).
     beat_sent: u64,
     /// Action en attente d'apprentissage MIDI / clavier.
@@ -825,6 +838,60 @@ fn patch_event(st: &State) -> Event {
     }
 }
 
+/// Effets d'une scène jouée par les playbacks, tels qu'ils sortent (réglages temporaires compris).
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SceneFxView {
+    pub scene: u32,
+    pub name: String,
+    /// Niveau du playback (0..1, arrondi au centième).
+    pub level: f32,
+    /// Réglages modifiés depuis l'allumage (pas encore enregistrés dans la scène).
+    pub adjusted: bool,
+    pub effects: Vec<FxSpec>,
+}
+
+impl PartialEq for FxSpec {
+    fn eq(&self, o: &Self) -> bool {
+        // Comparaison pour la diffusion « si changement » : la sérialisation suffit.
+        serde_json::to_string(self).ok() == serde_json::to_string(o).ok()
+    }
+}
+
+/// Scènes des playbacks actifs qui contiennent des effets, avec les effets réellement joués.
+fn scene_fx_views(st: &State) -> Vec<SceneFxView> {
+    st.pb
+        .active_scenes(&st.show)
+        .into_iter()
+        .filter_map(|(sid, lvl)| {
+            let scene = st.show.scenes.iter().find(|s| s.id == sid)?;
+            let over = scene_override(st, scene);
+            let effects = over.cloned().unwrap_or_else(|| scene.effects.clone());
+            (!effects.is_empty()).then(|| SceneFxView {
+                scene: sid,
+                name: scene.name.clone(),
+                level: (lvl * 100.0).round() / 100.0,
+                adjusted: over.is_some(),
+                effects,
+            })
+        })
+        .collect()
+}
+
+/// Réglages temporaires d'une scène, s'ils correspondent encore à ses effets (mêmes effets sur les
+/// mêmes fixtures) : une scène réenregistrée entre-temps les rend caducs.
+fn scene_override<'a>(st: &'a State, scene: &Scene) -> Option<&'a Vec<FxSpec>> {
+    st.scene_fx.get(&scene.id).filter(|v| {
+        v.len() == scene.effects.len()
+            && v.iter().zip(&scene.effects).all(|(a, b)| a.fixtures == b.fixtures && a.shape.category() == b.shape.category())
+    })
+}
+
+/// Effets d'une scène à jouer : réglages temporaires s'il y en a, sinon ceux de la scène.
+fn scene_effects<'a>(st: &'a State, scene: &'a Scene) -> &'a [FxSpec] {
+    scene_override(st, scene).map(|v| v.as_slice()).unwrap_or(&scene.effects)
+}
+
 /// Tous les événements décrivant le projet : envoyés après ouverture / création d'un projet,
 /// où tout peut avoir changé.
 fn structure_events(st: &State) -> Vec<Event> {
@@ -841,6 +908,7 @@ fn structure_events(st: &State) -> Vec<Event> {
         Event::Folders { folders: st.show.folders.clone() },
         Event::PlaybackState { list: st.pb.states() },
         fx_event(st),
+        Event::SceneFx { list: scene_fx_views(st) },
         Event::Stage { stage: st.show.stage.clone() },
         quick_event(st),
         Event::MidiMaps { maps: st.show.midi.maps.clone() },
@@ -1124,7 +1192,7 @@ fn apply_scene_fx(
     let mut layer = FxLayer::new();
     for (sid, lvl) in st.pb.active_scenes(&st.show) {
         let Some(scene) = st.show.scenes.iter().find(|s| s.id == sid) else { continue };
-        for spec in &scene.effects {
+        for spec in scene_effects(st, scene).iter().filter(|s| s.on) {
             let phase = st.fx.beat / spec.params.beats.max(0.125) as f64;
             apply_effect(st, spec.shape, &spec.fixtures, &spec.params, phase, spec.params.level * lvl, f, touched, positioned, &mut layer);
         }
@@ -1133,7 +1201,7 @@ fn apply_scene_fx(
     let tl_beat = live_timeline(st).and_then(|tl| tl.beat_at(st.tl.pos)).unwrap_or(st.fx.beat);
     for (sid, lvl) in timeline_scenes(st) {
         let Some(scene) = st.show.scenes.iter().find(|s| s.id == sid) else { continue };
-        for spec in &scene.effects {
+        for spec in scene.effects.iter().filter(|s| s.on) {
             let phase = tl_beat / spec.params.beats.max(0.125) as f64;
             apply_effect(st, spec.shape, &spec.fixtures, &spec.params, phase, spec.params.level * lvl, f, touched, positioned, &mut layer);
         }
@@ -1271,12 +1339,29 @@ fn apply_effect(
     let category = shape.category();
     let elems = fx_elements(st, ids, category, pr.order);
     let fracs = fx_offsets(&elems, pr.order);
+    // « 1/2 » : parité du rang de chaque élément dans l'ordre de l'effet (liste, numéro FX ou
+    // groupe). Rang dense : des éléments à la même place (homologues en ordre groupe) partagent
+    // la même parité.
+    let ranks: Vec<usize> = if shape == FxShape::Alternate {
+        let mut places: Vec<f64> = fracs.clone();
+        places.sort_by(f64::total_cmp);
+        places.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+        fracs.iter().map(|f| places.iter().position(|p| (p - f).abs() < 1e-9).unwrap_or(0)).collect()
+    } else {
+        Vec::new()
+    };
     {
         for (i, (el, frac)) in elems.iter().zip(fracs).enumerate() {
             let r = el.r;
             // Graine des motifs aléatoires : en ordre « groupe », la même pour les éléments
             // homologues de chaque fixture du groupe (même motif partout).
-            let i = if pr.order == fx::FxOrder::Group { (el.unit * 1000.0).round() as usize } else { i };
+            let i = if shape == FxShape::Alternate {
+                ranks[i]
+            } else if pr.order == fx::FxOrder::Group {
+                (el.unit * 1000.0).round() as usize
+            } else {
+                i
+            };
             let (p, cycle) = fx::phase_at(phase, pr, frac);
             match category {
                 FxCategory::Move => {
@@ -1545,6 +1630,8 @@ impl Engine {
             pb: Playbacks::default(),
             pb_sent: vec![],
             fx: FxEngine::default(),
+            scene_fx: HashMap::new(),
+            scene_fx_sent: vec![],
             beat_sent: 0,
             midi_learn: None,
             midi_page: 0,
@@ -2118,6 +2205,47 @@ impl Engine {
             Command::FxUpdate { id, patch } => {
                 s.fx.update(id, patch)?;
                 evs.push(fx_event(s));
+            }
+            Command::SceneFxAdjust { scene, index, patch } => {
+                let sc = s.show.scenes.iter().find(|x| x.id == scene).ok_or("scène introuvable")?;
+                if scene_override(s, sc).is_none() {
+                    s.scene_fx.insert(scene, sc.effects.clone()); // premier réglage (ou caduc)
+                }
+                let list = s.scene_fx.get_mut(&scene).expect("inséré ci-dessus");
+                let spec = list.get_mut(index).ok_or("effet introuvable dans la scène")?;
+                if let Some(sh) = patch.shape {
+                    if sh.category() != spec.shape.category() {
+                        return Err("forme d'une autre catégorie".into());
+                    }
+                    spec.shape = sh;
+                }
+                if let Some(on) = patch.on {
+                    spec.on = on;
+                }
+                spec.params.apply_patch(&patch);
+                evs.push(Event::SceneFx { list: scene_fx_views(s) });
+                s.scene_fx_sent = scene_fx_views(s);
+            }
+            Command::SceneFxSave { scene } => {
+                let sc = s.show.scenes.iter().find(|x| x.id == scene).ok_or("scène introuvable")?;
+                let Some(list) = scene_override(s, sc).cloned() else {
+                    s.scene_fx.remove(&scene);
+                    return Ok(());
+                };
+                s.scene_fx.remove(&scene);
+                let sc = s.show.scenes.iter_mut().find(|x| x.id == scene).expect("trouvée ci-dessus");
+                sc.effects = list;
+                s.dirty = true;
+                self.autosave(s);
+                evs.push(Event::Scenes { scenes: s.show.scene_summaries() });
+                evs.push(project_event(s));
+                evs.push(Event::SceneFx { list: scene_fx_views(s) });
+                s.scene_fx_sent = scene_fx_views(s);
+            }
+            Command::SceneFxReset { scene } => {
+                s.scene_fx.remove(&scene);
+                evs.push(Event::SceneFx { list: scene_fx_views(s) });
+                s.scene_fx_sent = scene_fx_views(s);
             }
             Command::FxStop { id } => {
                 s.fx.stop(id);
@@ -2945,6 +3073,14 @@ impl Engine {
                 s.pb_sent = states.clone();
                 evs.push(Event::PlaybackState { list: states });
             }
+            // Réglages temporaires des scènes éteintes : oubliés. Puis effets des scènes en cours.
+            let active: Vec<u32> = s.pb.active_scenes(&s.show).into_iter().map(|(id, _)| id).collect();
+            s.scene_fx.retain(|id, _| active.contains(id));
+            let views = scene_fx_views(s);
+            if views != s.scene_fx_sent {
+                s.scene_fx_sent = views.clone();
+                evs.push(Event::SceneFx { list: views });
+            }
             midi_feedback(s);
             let beat = s.fx.beat.floor() as u64;
             if beat != s.beat_sent {
@@ -3389,6 +3525,32 @@ mod tests {
         e.apply(Command::FxStart { shape, fixtures }).unwrap();
         let id = e.state.lock().unwrap().fx.effects.iter().find(|x| x.shape == shape).unwrap().id;
         e.apply(Command::FxToggle { id, on: Some(true) }).unwrap();
+    }
+
+    /// Effet « 1/2 » : 4 appareils, 1 et 3 allumés quand 2 et 4 sont éteints, puis l'inverse.
+    #[test]
+    fn fx_alternate() {
+        let e = engine();
+        for a in [1, 5, 9, 13] {
+            add(&e, "generic/rgbw", "4 canaux", a);
+        }
+        let ids: Vec<u32> = e.state.lock().unwrap().show.fixtures.iter().map(|f| f.id).collect();
+        e.apply(Command::Select { ids: ids.clone() }).unwrap();
+        e.apply(Command::ProgColor { r: 255, g: 0, b: 0, heads: None }).unwrap();
+        start_on(&e, FxShape::Alternate, Some(ids));
+        let (mut odd, mut even) = (false, false);
+        for k in 0..60 {
+            e.state.lock().unwrap().fx.tick(Instant::now() + Duration::from_millis(23 * k));
+            let mut out = [0u8; CHANNELS];
+            e.render(&mut out);
+            let lit: Vec<bool> = [0, 4, 8, 12].iter().map(|&c| out[c] > 0).collect();
+            match lit.as_slice() {
+                [true, false, true, false] => odd = true,
+                [false, true, false, true] => even = true,
+                other => panic!("motif inattendu {other:?}"),
+            }
+        }
+        assert!(odd && even, "les deux moitiés doivent alterner");
     }
 
     /// Moteur de test sur un dossier de données temporaire et vide (propre à chaque thread de test).
@@ -4399,6 +4561,45 @@ mod tests {
         let p = pans(&e);
         let (lo, hi) = (*p.iter().min().unwrap(), *p.iter().max().unwrap());
         assert!(lo >= 90 && hi <= 165 && hi - lo > 40, "cercle autour du centre : {lo}..{hi}");
+
+        // Réglage temporaire depuis la fenêtre FX : niveau 0 → plus de mouvement, scène intacte.
+        let adjust = |patch: FxPatch| e.apply(Command::SceneFxAdjust { scene: sid, index: 0, patch }).unwrap();
+        assert_eq!(scene_fx_views(&e.state.lock().unwrap()).len(), 1);
+        adjust(FxPatch { level: Some(0.0), ..Default::default() });
+        let p = pans(&e);
+        assert!(p.iter().all(|&v| v == p[0]), "effet coupé par le réglage temporaire");
+        {
+            let s = e.state.lock().unwrap();
+            let v = scene_fx_views(&s);
+            assert!(v[0].adjusted && v[0].effects[0].params.level == 0.0);
+            assert_eq!(s.show.scenes[0].effects[0].params.level, 1.0, "scène non modifiée");
+        }
+        // Annuler : retour aux réglages de la scène.
+        e.apply(Command::SceneFxReset { scene: sid }).unwrap();
+        assert!(!scene_fx_views(&e.state.lock().unwrap())[0].adjusted);
+        // OFF temporaire : l'effet ne joue plus, réglages conservés ; ON le relance.
+        adjust(FxPatch { on: Some(false), ..Default::default() });
+        let p = pans(&e);
+        assert!(p.iter().all(|&v| v == p[0]), "effet éteint");
+        assert_eq!(scene_fx_views(&e.state.lock().unwrap())[0].effects[0].params.level, 1.0);
+        adjust(FxPatch { on: Some(true), ..Default::default() });
+        let p = pans(&e);
+        assert!(p.iter().any(|&v| v != p[0]), "effet rallumé");
+        e.apply(Command::SceneFxReset { scene: sid }).unwrap();
+        // Enregistrer dans la scène : le réglage devient celui de la scène.
+        adjust(FxPatch { size: Some(0.1), ..Default::default() });
+        e.apply(Command::SceneFxSave { scene: sid }).unwrap();
+        {
+            let s = e.state.lock().unwrap();
+            assert!((s.show.scenes[0].effects[0].params.size - 0.1).abs() < 1e-6);
+            assert!(s.scene_fx.is_empty() && s.dirty);
+        }
+        // Scène éteinte : les réglages temporaires sont oubliés au prochain état diffusé.
+        adjust(FxPatch { level: Some(0.5), ..Default::default() });
+        e.apply(Command::PlaybackLevel { slot: 0, v: 0.0 }).unwrap();
+        e.state.lock().unwrap().levels_at = Instant::now() - Duration::from_secs(1);
+        e.publish_levels(&[0u8; CHANNELS]);
+        assert!(e.state.lock().unwrap().scene_fx.is_empty());
 
         // « Charger » remet l'effet dans les effets live, avec ses réglages.
         e.apply(Command::PlaybackReleaseAll).unwrap();

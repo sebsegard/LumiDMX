@@ -120,7 +120,7 @@ fn tools() -> Value {
                   "audio": { "type": "string", "description": "Fichier de list_audio." },
                   "bpm": { "type": "number" },
                   "first_beat": { "type": "number", "description": "Date (s) du premier temps de la mesure 1." },
-                  "duration": { "type": "number", "description": "Durée (s) ; défaut : celle de la musique." },
+                  "duration": { "type": "number", "description": "Durée (s) ; défaut : jusqu'à la fin du son (silence final du fichier exclu)." },
                   "dry_run": dry()
               }
           },
@@ -363,7 +363,7 @@ fn fx_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "shape": { "type": "string", "description": "Mouvement : circle, eight, panSweep, tiltSweep, wave, square. Intensité : pulse, chase (attaque sur le temps), ramp, onOff, randomFlash, strobe. Couleur : rainbow, twoColors, palette, paletteFade, randomColor." },
+            "shape": { "type": "string", "description": "Mouvement : circle, eight, panSweep, tiltSweep, wave, square. Intensité : pulse, chase (attaque sur le temps), ramp, onOff, randomFlash, strobe, alternate (« 1/2 » : appareils 1, 3… puis 2, 4…). Couleur : rainbow, twoColors, palette, paletteFade, randomColor." },
             "target": { "type": ["string", "integer", "array"] },
             "beats": { "type": "number", "description": "Durée d'un cycle en temps (0,125 à 64)." },
             "size": { "type": "number", "description": "Mouvement : amplitude (1 = course complète) ; intensité : profondeur." },

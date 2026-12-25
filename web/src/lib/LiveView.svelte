@@ -12,7 +12,9 @@
   import { dmx, cmd, live, type Playback, type PbState } from './dmx.svelte';
   import { PAGES, perPage, targetName, cueLabel } from './shows';
 
-  let page = $state(0);
+  // Page affichée, retenue quand on change d'onglet (et après rechargement).
+  let page = $state(Math.max(0, Math.min(PAGES - 1, Number(localStorage.getItem('lumidmx.live.page')) || 0)));
+  $effect(() => localStorage.setItem('lumidmx.live.page', String(page)));
   let editMode = $state(false);
   let editing = $state<number | null>(null);
   let showLayout = $state(false);

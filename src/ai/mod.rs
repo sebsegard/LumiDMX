@@ -380,7 +380,9 @@ impl Ai {
                 analysed = bpm.is_none() || first.is_none();
                 bpm = bpm.or(Some(an.bpm));
                 first = first.or(Some(an.first_beat));
-                duration = duration.or(Some(an.duration));
+                // Fin du son (+ 1 s pour une dernière résonance), pas le bout du fichier : beaucoup
+                // de MP3 finissent par plusieurs secondes de silence, le show s'arrête avec la musique.
+                duration = duration.or(Some((an.music_end + 1.0).min(an.duration)));
             }
         }
         let label = format!("save_timeline « {} »", name.clone().unwrap_or_default());
