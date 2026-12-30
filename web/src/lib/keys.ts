@@ -18,7 +18,11 @@ function editable(t: EventTarget | null): boolean {
 
 /** Les raccourcis ignorent les combinaisons avec Ctrl / Alt / Cmd (Ctrl+S…) et la saisie dans les champs. */
 function usable(e: KeyboardEvent): boolean {
-  return !e.ctrlKey && !e.metaKey && !e.altKey && !editable(e.target);
+  if (e.ctrlKey || e.metaKey || e.altKey) return false;
+  // Échap ne sert à rien dans un curseur ou une case : le raccourci (Reset…) passe quand même.
+  const el = e.target as HTMLInputElement | null;
+  if (e.key === 'Escape' && el?.tagName === 'INPUT' && ['range', 'checkbox', 'radio'].includes(el.type)) return true;
+  return !editable(e.target);
 }
 
 /** Appui (branché sur window par App) : apprentissage en cours, ou envoi au moteur si la touche est affectée. */
@@ -27,7 +31,8 @@ export function onKeyDown(e: KeyboardEvent) {
   const key = keyName(e);
   if (dmx.keyLearn) {
     e.preventDefault();
-    if (key !== 'Escape') cmd({ t: 'keyMapAdd', key, action: dmx.keyLearn });
+    // Toute touche s'affecte, Échap comprise : l'écoute s'annule par le bouton « Annuler ».
+    cmd({ t: 'keyMapAdd', key, action: dmx.keyLearn });
     dmx.keyLearn = null;
     return;
   }

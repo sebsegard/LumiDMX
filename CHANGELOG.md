@@ -3,6 +3,63 @@
 Les nouveautés de LumiDMX, de la plus récente à la plus ancienne. Le [README](README.md) donne
 la synthèse des fonctions ; ce fichier détaille ce qui change d'une version à l'autre.
 
+## 0.4.0 (30 décembre 2026)
+
+### Assistants IA
+
+- **Connecter une IA** (onglet Projet) : un clic ajoute LumiDMX aux réglages de Claude ou de ChatGPT
+  (application de bureau), un voyant dit si l'assistant est relié, et des demandes toutes prêtes sont à
+  copier. Les autres réglages de l'application sont conservés.
+- **Mode d'emploi pour débutant** : brancher Claude ou ChatGPT à LumiDMX, pas à pas
+  (`docs/ASSISTANT-IA.md`).
+- **Assistants IA : du plan de feu à la vue 3D**. L'assistant patche aux adresses du plan, puis construit
+  la salle, la scène et les ponts et y place les projecteurs (outils `get_stage`, `set_stage`,
+  `place_fixtures`, guide et demande toute prête « Partir d'un plan de feu »).
+- **Assistants IA : grille Live**. L'assistant peut poser les scènes sur les boutons de la vue Live, choisir
+  la disposition et nommer les pages (outil `set_live`).
+
+### Live et scènes
+
+- Live : un **nom par page** (« ✎ Éditer », ou double-clic sur la page), repris sur la télécommande.
+- Live : **clic droit** sur une ou plusieurs scènes pour les mettre en attente, puis « ▶ Lancer » dans
+  l'en-tête (ou une touche / commande MIDI, action « Lancer les scènes en attente ») : tout ce qui joue
+  s'éteint et les scènes en attente s'allument ensemble, avec leurs fondus.
+- Une scène lancée prend la main sur le programmer et les dimmers de groupe, pour ce qu'elle pilote
+  (intensité, couleur, position…) ; le reste du programmer est conservé. Ce qu'on règle pendant la
+  scène passe toujours devant elle.
+- « Enregistrer dans « … » » (vues Scènes et Programmer, et bouton MàJ d'une scène allumée) : la scène
+  en cours garde son contenu et prend ce qui joue par-dessus (programmer, dimmers de groupe, réglages
+  FX, effets live). « Copie… » en fait une nouvelle scène.
+- Bouton **Blinder** : fondu de sortie réglable (0 à 5 s, menu ⚙ du bandeau), du plein feu vers la scène
+  en cours. Les clips Blinder des timelines gardent leur coupure nette.
+- Programmer : l'intensité, la couleur, la position et les autres canaux montrent les valeurs de la
+  scène en cours (étiquette « scène ») tant qu'on ne les a pas réglés.
+
+### Vue 3D
+
+- Vue 3D : **import de formes**. Un nouveau type d'élément s'ajoute depuis l'onglet 3D (« Importer une
+  forme… », modèle `.glb`), sans mise à jour de LumiDMX ; un assistant IA peut aussi en fabriquer un à
+  partir de pièces simples (outil `save_shape`). Les formes sont rangées dans `data/shapes/`.
+- Vue 3D : nouveaux éléments **pendrillon**, chorale, musiciens assis (violon, violoncelle, flûte,
+  clarinette, trompette), marimba, grosse caisse et timbales. Les vues prédéfinies (Public, Face…) se
+  calent sur la scène, où qu'elle soit dans la salle.
+- Vue 3D : les **barres LED fixes** (sans moteur) sont dessinées comme des barres, avec la couleur de chaque
+  section.
+
+### Patch, MIDI et interface
+
+- Patch : la **bibliothèque est rangée par fabricant**, en dossiers à ouvrir ou fermer.
+- Patch : des appareils **identiques** (modèle et mode) peuvent partager la même adresse ; ils se règlent
+  ensemble et sont signalés « ⧉ partagée ».
+- Dimmer de groupe MIDI : descendu à 0 pendant une scène, il garde le groupe éteint (la scène
+  reprenait la main à pleine intensité).
+- Faders motorisés : un fader réglé sur le dimmer d'un groupe suit l'intensité de la scène lancée.
+- Lyres : sans scène ni réglage, elles se placent au centre de leur course (ou de leur zone) au lieu
+  de partir en butée.
+- Clavier : la touche Échap peut être affectée (au Reset, par exemple) ; l'apprentissage s'annule par le
+  bouton « Annuler ».
+- L'interface ouverte se **recharge seule** quand le moteur redémarre avec une version plus récente.
+
 ## 0.3.0 (25 décembre 2026)
 
 ### Interface

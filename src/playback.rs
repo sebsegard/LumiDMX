@@ -239,6 +239,16 @@ impl Playbacks {
         rt.level = v;
     }
 
+    /// Emplacement allumé ou en train de s'allumer (niveau visé non nul).
+    pub fn is_on(&self, slot: usize) -> bool {
+        self.rt.get(&slot).is_some_and(|r| r.target_level() > 0.0)
+    }
+
+    /// Pas ou cue en cours d'un emplacement.
+    pub fn step(&self, slot: usize) -> usize {
+        self.rt.get(&slot).map_or(0, |r| r.step)
+    }
+
     /// Bouton GO : allume (fondu d'entrée) ou éteint (fondu de sortie).
     /// On regarde le niveau visé, pas le niveau courant : un appui pendant un fondu d'entrée
     /// repart en fondu de sortie depuis le niveau atteint (et inversement).
@@ -339,6 +349,37 @@ impl Playbacks {
         }
     }
 
+    /// Lance ces emplacements ensemble (fondu d'entrée de chacun) et éteint tous les autres (fondu de
+    /// sortie de chacun). Un emplacement déjà allumé le reste, sans repartir de zéro.
+    pub fn switch_to(&mut self, show: &Show, slots: &[usize], now: Instant) {
+        for pb in show.playbacks.iter().filter(|p| !slots.contains(&p.slot)) {
+            let Some(rt) = self.rt.get_mut(&pb.slot) else { continue };
+            if rt.flash_restore.is_some() {
+                rt.flash_restore = Some(0.0); // flash tenu : éteint au relâchement
+            } else if rt.target_level() > 0.0 {
+                start_fade(rt, 0.0, pb.fade_out_ms, now);
+            }
+        }
+        for slot in slots {
+            let Some(pb) = show.playbacks.iter().find(|p| p.slot == *slot) else { continue };
+            let (rt, counter) = self.rt(*slot, now);
+            if rt.level <= 0.0 {
+                activate(rt, counter, now);
+            } else {
+                // Déjà allumé (ou en train de s'éteindre) : seulement au premier plan.
+                *counter += 1;
+                rt.order = *counter;
+            }
+            if rt.flash_restore.is_some() {
+                rt.flash_restore = Some(1.0);
+            } else if rt.target_level() < 1.0 {
+                // Une liste de cues entre avec le fondu de sa cue, comme par GO.
+                let ms = if matches!(pb.target, Target::CueList(_)) { 0 } else { pb.fade_in_ms };
+                start_fade(rt, 1.0, ms, now);
+            }
+        }
+    }
+
     /// Fait avancer les fondus et les chasers.
     pub fn tick(&mut self, show: &Show, now: Instant) {
         let rng = &mut self.rng;
@@ -382,6 +423,15 @@ impl Playbacks {
                 advance(rt, ch, rng, now);
             }
         }
+    }
+
+    /// Emplacements allumés : contenu, pas ou cue en cours, niveau visé (en fin de fondu).
+    pub fn on_targets(&self, show: &Show) -> Vec<(Target, usize, f32)> {
+        show.playbacks
+            .iter()
+            .filter_map(|p| self.rt.get(&p.slot).map(|r| (p.target, r.step, r.target_level())))
+            .filter(|(_, _, level)| *level > 0.0)
+            .collect()
     }
 
     /// Scènes actuellement jouées (scène directe, ou pas courant d'un chaser) et leur niveau,

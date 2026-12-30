@@ -42,7 +42,9 @@ version : [CHANGELOG.md](CHANGELOG.md).
 - **Cellules** des barres LED : couleur par cellule ou par motif (paires, impaires, moitiés…).
 - **Presets** de couleur, position, faisceau et intensité, valables pour les fixtures du même
   modèle ; les scènes qui les utilisent suivent leurs modifications.
-- Le programmer passe devant les scènes ; « Enregistrer scène » le transforme en scène.
+- Le programmer passe devant les scènes en cours ; une scène lancée ensuite reprend les canaux qu’elle
+  pilote. « Nouvelle scène » transforme le programmer en scène ; « Enregistrer dans … » met à jour la
+  scène en cours avec tout ce qui joue par-dessus, effets compris.
 
 ### Scènes, chasers, Live
 - **Scènes** (valeurs + effets éventuels) rangées en dossiers, **chasers** (maintien, fondu enchaîné,
@@ -53,6 +55,8 @@ version : [CHANGELOG.md](CHANGELOG.md).
   pas suivant, « Tout relâcher » ; **masters de groupe**.
 - Fusion des couches : intensités en HTP (le plus fort gagne), autres paramètres en LTP (le dernier
   gagne) ; un fader dose l'intensité sans fausser la couleur.
+- **Mise en attente** : clic droit sur des scènes du Live, puis un bouton, une touche ou une commande
+  MIDI les lance toutes ensemble en éteignant les autres.
 
 ### Effets au tempo
 - **Move** (cercle, huit, balayages, vague, carré), **Beam** (pulsation, chenillard, rampe, on/off,
@@ -64,7 +68,7 @@ version : [CHANGELOG.md](CHANGELOG.md).
   enregistrables dans une scène, puis **réglables pendant que la scène joue** (ON/OFF, niveau,
   cycle…), temporairement ou enregistrés dans la scène.
 - **Boutons rapides** Strobe, Magic (show automatique au tempo) et Blinder, avec groupes, mode
-  maintenu ou bascule et vitesse réglables.
+  maintenu ou bascule, vitesse (Strobe) et fondu de sortie (Blinder) réglables.
 
 ### Shows timecodés (onglet Timeline)
 - Une timeline par morceau : **musique MP3 / WAV / FLAC** jouée par le moteur, forme d'onde, BPM et
@@ -88,8 +92,8 @@ version : [CHANGELOG.md](CHANGELOG.md).
 ### Assistants IA (MCP)
 - Serveur MCP intégré (`lumidmx --mcp`, ou `POST /mcp` en local) : un assistant analyse une
   musique, crée scènes, presets, timelines et listes de cues, configure le patch, d'après le
-  matériel réel de l'utilisateur. Essai, retour arrière et **mode spectacle** (lecture seule).
-  Voir [docs/MCP.md](docs/MCP.md).
+  matériel réel de l'utilisateur ; à partir d'un plan de feu, il patche et construit la vue 3D. Essai, retour arrière et **mode spectacle** (lecture seule).
+  **Pour commencer : [mode d'emploi pas à pas](docs/ASSISTANT-IA.md)**.
 
 ### Sorties DMX
 - **Open DMX USB** (puce FTDI FT232R) par le pilote FTDI **D2XX** ou un **port série**, 30 trames/s
@@ -110,6 +114,8 @@ version : [CHANGELOG.md](CHANGELOG.md).
   placés et orientés à la souris ; modes Édition / Live.
 - **Vue lux** (éclairement en fausses couleurs, relevés au clic), **zones** pan / tilt des lyres.
 - **⏺ Vidéo** : enregistrement MP4 de la vue, avec la musique de la timeline.
+- **Import de formes** `.glb` (Blender, bibliothèques 3D) pour ajouter ses propres éléments. Elles restent
+  sur le PC : pour ouvrir le projet ailleurs, copier aussi le dossier `data/shapes/`.
 - Qualité réglable par appareil (haute / moyenne / basse) ; la 3D est chargée à la demande et ne
   ralentit pas le moteur.
 
@@ -199,7 +205,8 @@ décrit dans `Cargo.toml`).
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) : principe du moteur, calcul des trames couche par
   couche, effets, timeline, entrées / sorties, interface et 3D, avec schémas.
-- [docs/MCP.md](docs/MCP.md) : piloter LumiDMX avec un assistant IA (outils, connexion).
+- [docs/ASSISTANT-IA.md](docs/ASSISTANT-IA.md) : brancher Claude ou ChatGPT à LumiDMX, pas à pas.
+- [docs/MCP.md](docs/MCP.md) : référence technique du serveur MCP (outils, principes).
 - [CHANGELOG.md](CHANGELOG.md) : nouveautés de chaque version.
 - [CLAUDE.md](CLAUDE.md) : contexte de travail pour Claude Code (commandes, conventions, pièges).
 - Le code est commenté en français.

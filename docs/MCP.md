@@ -1,5 +1,8 @@
 # Piloter LumiDMX avec une IA (serveur MCP)
 
+> Vous voulez simplement brancher Claude ou ChatGPT ? Suivez le
+> [mode d'emploi pas à pas](ASSISTANT-IA.md). Cette page est la référence technique.
+
 LumiDMX embarque un serveur **MCP** (Model Context Protocol), le standard ouvert qui permet à un
 assistant IA (Claude Desktop, ChatGPT, Gemini CLI, Copilot dans VS Code, Cursor, LM Studio…) de
 lire et de modifier le projet : comprendre le matériel, analyser une musique, créer des scènes et
@@ -65,7 +68,14 @@ Aucun matériel n'est codé en dur : l'IA découvre le patch de l'utilisateur.
   machine elle-même (adresse de boucle) et sans en-tête `Origin` étranger (protection contre une
   page web qui viserait le serveur local). Un jeton d'accès viendra avec l'accès depuis le réseau.
 
-### Claude Desktop
+### Bouton « Connecter une IA »
+
+Onglet Projet (`src/connect.rs`, route `/api/assistants` réservée à la machine elle-même) : ajoute ou
+retire l'entrée `lumidmx` dans `claude_desktop_config.json` (Claude) ou `config.toml` du dossier
+`.codex` (ChatGPT et Codex). La passerelle stdio se signale toutes les 10 s avec le nom du client
+(`x-lumidmx-client`) : c'est le voyant « en ligne ».
+
+### Claude Desktop, à la main
 
 Fichier de configuration (menu Réglages › Développeur › Modifier la configuration) :
 
@@ -95,7 +105,8 @@ même façon : une commande, `lumidmx`, et l'argument `--mcp`.
 | `get_status` | — | Mode spectacle, sorties (Open DMX, Art-Net), timeline en cours et position, programmer non vide, effets live, BPM, grand master, blackout |
 | `get_rig` | — | Univers ; fixtures (nom, modèle, adresse « 1.29 », groupes, **rôle**, **capacités en clair**, zone de sécurité, nombre de cellules) ; groupes ; positions nommées |
 | `get_show` | — | Dossiers, scènes (id, nom, dossier, nombre de fixtures et d'effets), chasers, timelines (musique, durée, BPM, nombre de clips), enchaînement |
-| `get_guide` | `topic` : `style`, `effets`, `fixtures` | Guide à lire avant de composer ou de créer une fixture |
+| `get_guide` | `topic` : `style`, `effets`, `fixtures`, `plan` | Guide à lire avant de composer ou de créer une fixture |
+| `get_stage` | — | Vue 3D : repère, salle, décor, projecteurs placés ou non (`not_placed`), types d'éléments et tailles |
 | `get_scene` | `scene` | Contenu lisible par groupe et par fixture, effets compris |
 | `get_timeline` | `timeline` | Propriétés et clips (nom de scène, piste, début et fin en secondes et en mesures) |
 
@@ -111,9 +122,12 @@ même façon : une commande, `lumidmx`, et l'argument `--mcp`.
 | Outil | Paramètres | Effet |
 |---|---|---|
 | `search_fixtures` | `query`, `limit?` | Modèles de la bibliothèque (tous les mots, sans accents), clé et modes. Rien trouvé : l'utilisateur importe la définition (.qxf QLC+ ou .json OFL) dans l'onglet Patch |
-| `patch_fixtures` | `model`, `mode` (obligatoire si plusieurs), `count`, `name`, `universe?` (à partir de 1, ajouté au projet au besoin), `address?`, `group?` | Ajoute des fixtures (première adresse libre par défaut), les range dans un groupe (créé au besoin) ; renvoie les adresses à régler sur les appareils |
+| `patch_fixtures` | `model`, `mode` (obligatoire si plusieurs), `count`, `name`, `universe?` (à partir de 1, ajouté au projet au besoin), `address?`, `group?` ; plan de feu : `addresses[]` (« 2.37 ») et `names[]`, un par appareil | Ajoute des fixtures (première adresse libre par défaut), les range dans un groupe (créé au besoin) ; renvoie les adresses à régler sur les appareils |
 | `save_group` | `name`, `fixtures`, `id?`, `mode` : `replace`, `add`, `remove` | Crée ou modifie un groupe (l'ordre compte pour les effets) |
 | `set_zone` | `fixtures`, `pan: [min, max]`, `tilt: [min, max]` (null = course complète, absent = inchangé) | Zone de sécurité des têtes mobiles ; les fixtures sans pan / tilt sont ignorées |
+| `set_stage` | `room?` {`width`, `depth`, `height`}, `haze?`, `objects[]` (`kind`, `name`, `pos`, `size?`, `rot?` ; `id` pour modifier), `remove?`, `replace?` | Salle et décor de la vue 3D : scène, ponts, tours, pieds, public… |
+| `save_shape` | `name`, `size`, `parts[]` (`form`, `pos`, `size`, `rot?`, `color?`, `metal?`, `taper?`), `group?`, `color?`, `overwrite?`, `dry_run?` | Crée un nouveau type d'élément 3D par assemblage de pièces simples (`data/shapes`), utilisable ensuite avec `set_stage` |
+| `place_fixtures` | `placements[]` (`fixtures`, `on` + `positions?`, ou `at`, ou `from` + `to` ; `mount?`, `aim?`, `beam?`), `remove?` | Place les projecteurs sur un élément ou à des coordonnées ; orientation déduite de l'accrochage et de la cible |
 | `save_position` | `name`, `fixtures`, `pan`, `tilt` (0..1, ou `[début, fin]` en éventail) | Position nommée (« public »…), enregistrée dans le projet et complétée fixture par fixture ; s'utilise ensuite par son nom dans `save_scene` (`"position": "public"`) |
 
 | `get_fixture_def` | `model` | Définition complète d'un modèle (canaux, fonctions, plages nommées, modes, cellules), au format de `save_fixture_def`, avec le rôle et les capacités déduits par mode |
@@ -186,6 +200,11 @@ presets de position.
 `save_cuelist(name, cues[], tracking?, wrap?, folder?)` crée une liste de cues (conduite au GO) :
 chaque cue = `scene`, `fade`, `delay`, `follow` (secondes).
 
+`set_live(pads[], rows?, cols?, faders?, page_names?, clear_pages?, overwrite?)` pose des scènes, chasers ou listes
+de cues sur la grille Live, par page, ligne et colonne (à partir de 1 ; sans ligne ni colonne : premier
+bouton libre de la page), avec fondus et mode du bouton. Un bouton occupé n'est remplacé qu'avec
+`overwrite`, un bouton allumé jamais. `get_show` décrit la grille dans `live`.
+
 `delete_items(kind, items)` supprime scènes, chasers, timelines, dossiers, groupes, presets ou
 fixtures.
 
@@ -221,7 +240,7 @@ premier temps (`first_beat`), comme la règle de la timeline.
 
 ## Guides, ressources et prompts
 
-Trois guides en Markdown, embarqués dans l'exécutable (`src/ai/guides/`), rédigés en rôles pour
+Quatre guides en Markdown, embarqués dans l'exécutable (`src/ai/guides/`), rédigés en rôles pour
 valoir avec n'importe quel parc :
 - **style** : méthode (écouter, palette, une scène par idée, couches sur la timeline, vérifier) et
   règles par genre (rock : tableaux fixes, mouvements sur 8 à 16 temps, impacts blancs sur les
@@ -229,15 +248,17 @@ valoir avec n'importe quel parc :
   fondus longs ; hip-hop, funk) ;
 - **effets** : catégories, le look comme base, réglages, formes d'intensité, valeurs de départ,
   boutons rapides en clips ;
-- **fixtures** : écrire une définition à partir d'une notice.
+- **fixtures** : écrire une définition à partir d'une notice ;
+- **plan** : du plan de feu au patch et à la vue 3D (relevé validé, conventions, ce qui est supposé).
 
 Ils sont servis de deux façons, car tous les assistants ne lisent pas les ressources MCP :
-l'outil `get_guide(topic)` et les ressources `lumidmx://guide/style`, `…/effets`, `…/fixtures`.
+l'outil `get_guide(topic)` et les ressources `lumidmx://guide/style`, `…/effets`, `…/fixtures`, `…/plan`.
 Ressources aussi : `lumidmx://rig` et `lumidmx://show` (comme `get_rig`, `get_show`).
 
 Prompts (demandes toutes prêtes, menu « / » de certains assistants) :
 - `creer_show_musique(audio, style?)` ;
 - `configurer_materiel` ;
+- `plan_de_feu` ;
 - `retoucher_scene(scene, demande)` ;
 - `creer_fixture(modele)`.
 
@@ -246,7 +267,7 @@ aux moments clés (structure du morceau, noms des groupes, positions).
 
 ## Hors version 1
 
-Mappings MIDI et clavier, plateau 3D, réglages Art-Net, import / export de projet, capture d'image
+Mappings MIDI et clavier, réglages Art-Net, import / export de projet, capture d'image
 de la vue 3D, pilotage live en direct.
 
 ## Architecture
@@ -256,6 +277,7 @@ de la vue 3D, pilotage live en direct.
   - `audio.rs` : analyse d'un fichier audio (décodage symphonia, enveloppes par bande, tempo par
     peigne de phase, énergie par mesure, sections, accents).
   - `rig.rs` : capacités et rôle de chaque fixture déduits de sa définition ; description lisible.
+  - `plateau.rs` : vue 3D (salle, décor, placement et orientation des projecteurs).
   - `fixtures.rs` : définitions de fixtures (lecture, création, examen avant enregistrement).
   - `compose.rs` : looks génériques → valeurs de canaux (fonction des canaux, plages nommées),
     effets, description lisible d'une scène ou de la sortie, dates en mesures et temps.
@@ -292,3 +314,5 @@ de la vue 3D, pilotage live en direct.
 
 - [x] Presets (`save_preset`, `preset` dans les looks, positions = presets de position) et listes
       de cues (`save_cuelist`) : 25 outils.
+- [x] Plan de feu (`get_stage`, `set_stage`, `place_fixtures`) et formes 3D (`save_shape`) : 29 outils.
+- [x] Grille Live (`set_live`, `live` dans `get_show`) : 30 outils.

@@ -14,6 +14,7 @@
   const ACTIONS: { type: ActType; label: string; group: string }[] = [
     { type: 'targetGo', label: 'Lancer une scène / un chaser (GO)', group: 'Scènes et chasers' },
     { type: 'targetFlash', label: "Flash d'une scène / d'un chaser", group: 'Scènes et chasers' },
+    { type: 'armedGo', label: 'Lancer les scènes en attente (arrête les autres)', group: 'Scènes et chasers' },
     { type: 'cueBack', label: 'Liste de cues : cue précédente', group: 'Scènes et chasers' },
     { type: 'playbackLevel', label: 'Niveau de playback (fader)', group: 'Playbacks de la page MIDI' },
     { type: 'playbackGo', label: 'GO de playback', group: 'Playbacks de la page MIDI' },
@@ -121,7 +122,7 @@
     if (needsTarget(type))
       return dmx.scenes.length || dmx.chasers.length
         ? 'Choisissez d’abord la scène ou le chaser ci-dessus.'
-        : 'Aucune scène ni chaser : enregistrez-en une (Programmer → Enregistrer scène), ou choisissez un autre type d’action.';
+        : 'Aucune scène ni chaser : enregistrez-en une (Programmer → Nouvelle scène), ou choisissez un autre type d’action.';
     if (needsGroup(type)) return dmx.groups.length ? 'Choisissez d’abord le groupe ci-dessus.' : 'Aucun groupe : créez-en un dans l’onglet Programmer.';
     if (type === 'dmxChannels') return 'Saisissez d’abord les canaux DMX (ex. 1-4, 10).';
     return '';
@@ -302,7 +303,7 @@
       {:else if dmx.keyLearn}
         <div class="waiting" role="status">
           <span class="pulse"></span>
-          Appuyez sur une touche du clavier pour : <strong>{describe(dmx.keyLearn)}</strong> (Échap pour annuler)
+          Appuyez sur une touche du clavier pour : <strong>{describe(dmx.keyLearn)}</strong>
           <button onclick={() => (dmx.keyLearn = null)}>Annuler</button>
         </div>
       {:else}

@@ -6,6 +6,8 @@
   import { dmx, cmd } from './dmx.svelte';
   import { saveProject, newProject, openProject, deleteProject, importProject } from './project';
 
+  import AssistantPanel from './AssistantPanel.svelte';
+
   let fileInput: HTMLInputElement;
 
   const fmt = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' });
@@ -87,10 +89,12 @@
     </p>
   </section>
 
+  <section class="current"><AssistantPanel /></section>
+
   <section class="current">
     <div class="ai">
       <div class="title">
-        <span class="label">Assistants IA (MCP)</span>
+        <span class="label">Assistants IA</span>
         <h3>Mode spectacle {#if dmx.aiLock}<span class="lock">● actif</span>{/if}</h3>
       </div>
       <button class={[{ primary: dmx.aiLock }]} onclick={() => cmd({ t: 'aiLock', on: !dmx.aiLock })}>
@@ -99,8 +103,10 @@
     </div>
     <p class="hint">
       Actif : un assistant IA connecté (Claude, ChatGPT, Gemini, Copilot…) peut seulement lire le projet ; il ne peut
-      ni le modifier, ni prévisualiser, ni lancer la lecture. À activer avant un spectacle. Voir docs/MCP.md pour
-      connecter un assistant.
+      ni le modifier, ni prévisualiser, ni lancer la lecture. À activer avant un spectacle. <a
+        href="https://github.com/sebsegard/LumiDMX/blob/main/docs/ASSISTANT-IA.md"
+        target="_blank"
+        rel="noreferrer">Mode d'emploi des assistants</a>.
     </p>
   </section>
 

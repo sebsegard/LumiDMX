@@ -1,6 +1,6 @@
 [package]
 name = "lumidmx"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 description = "Console lumière DMX : live + pré-enregistré, MIDI, télécommande web"
 license = "GPL-3.0-or-later"
@@ -10,7 +10,9 @@ axum = { version = "0.8", features = ["ws"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "signal"] }
 futures-util = "0.3"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# raw_value : dans les réglages d'autres applications, tout ce qui n'est pas à nous reste tel quel (connect.rs).
+serde_json = { version = "1", features = ["raw_value"] }
+toml_edit = { version = "0.25", default-features = false, features = ["parse"] }
 rust-embed = "8"
 mime_guess = "2"
 libloading = "0.8"

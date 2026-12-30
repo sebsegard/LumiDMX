@@ -254,6 +254,8 @@ fn parent(path: &str) -> String {
 
 /// 8 pages de 8 × 16 au maximum.
 pub const MAX_SLOTS: usize = 1024;
+/// Pages de la vue Live (comme `PAGES` dans web/src/lib/shows.ts).
+pub const LIVE_PAGES: usize = 8;
 /// Fondus et maintiens bornés à 10 minutes.
 const MAX_MS: u32 = 600_000;
 
@@ -329,6 +331,9 @@ pub struct Show {
     pub playbacks: Vec<Playback>,
     #[serde(default)]
     pub live: LiveLayout,
+    /// Noms des pages Live, par numéro de page (vide : page sans nom).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub live_pages: Vec<String>,
     /// Dossiers de scènes et chasers (gardés même vides).
     #[serde(default)]
     pub folders: Vec<String>,
@@ -390,6 +395,9 @@ pub struct QuickButton {
     /// Strobe : en blanc (sinon garde les couleurs en cours).
     #[serde(default = "default_true")]
     pub white: bool,
+    /// Blinder : fondu de sortie au relâchement, en ms (0 = coupure nette).
+    #[serde(default)]
+    pub fade_out_ms: u32,
 }
 
 /// Nombre d'univers (1 par défaut, y compris pour un projet neuf).
@@ -412,7 +420,7 @@ fn default_true() -> bool {
 
 impl QuickButton {
     fn new(hold: bool) -> Self {
-        QuickButton { groups: vec![], hold, rate: default_rate(), white: true }
+        QuickButton { groups: vec![], hold, rate: default_rate(), white: true, fade_out_ms: 0 }
     }
 }
 
@@ -560,6 +568,9 @@ pub fn resolve(p: &Patched, lib: &Library) -> Resolved {
         if let Some((mi, m)) = d.mode(&p.mode) {
             mode_idx = mi;
             let has_dimmer = m.channels.iter().any(|&c| d.channels[c].attr == Attr::Dimmer);
+            // Lyre (pan et tilt) : au repos au centre de sa course, pas en butée.
+            let has = |a: Attr| m.channels.iter().any(|&c| d.channels[c].attr == a && !d.channels[c].fine);
+            let moving_head = has(Attr::Pan) && has(Attr::Tilt);
             for (pos, &ci) in m.channels.iter().enumerate() {
                 let c = &d.channels[ci];
                 // Une fixture ne déborde pas sur l'univers suivant.
@@ -569,7 +580,10 @@ pub fn resolve(p: &Patched, lib: &Library) -> Resolved {
                 let addr = p.start() + pos;
                 // Avec un dimmer général, le master n'agit que sur lui ; sinon sur les couleurs.
                 let master = if has_dimmer { c.attr == Attr::Dimmer } else { c.attr.is_intensity() };
-                channels.push(ResolvedChannel { attr: c.attr, fine: c.fine, default: c.default, addr, master });
+                // Une valeur par défaut choisie dans la définition (autre que 0) l'emporte.
+                let centered = moving_head && matches!(c.attr, Attr::Pan | Attr::Tilt) && !c.fine && c.default == 0;
+                let default = if centered { 128 } else { c.default };
+                channels.push(ResolvedChannel { attr: c.attr, fine: c.fine, default, addr, master });
             }
         }
     }
@@ -690,6 +704,7 @@ impl Show {
         self.next_id = self.next_id.max(max_id);
         self.playbacks.retain(|p| p.slot < MAX_SLOTS);
         self.live = self.live.sanitized();
+        self.live_pages.truncate(LIVE_PAGES);
         self.sync_folders();
         let ids: Vec<u32> = self.fixtures.iter().map(|f| f.id).collect();
         self.stage.sanitize(&ids);
@@ -827,6 +842,21 @@ impl Show {
         occ
     }
 
+    /// Une autre fixture de même modèle et de même mode est déjà à cette adresse : les deux appareils
+    /// peuvent la partager (réglés pareil, ils font la même chose), comme souvent sur un plan de feu.
+    fn shares(&self, def: &str, mode: &str, universe: u8, address: u32, exclude: Option<u32>) -> bool {
+        self.fixtures
+            .iter()
+            .any(|f| Some(f.id) != exclude && f.def == def && f.mode == mode && f.universe == universe && f.address as u32 == address)
+    }
+
+    /// Ids donnés, suivis des fixtures qui partagent leur adresse (elles réagissent ensemble).
+    pub fn with_twins(&self, ids: &[u32]) -> Vec<u32> {
+        let starts: Vec<usize> = self.fixtures.iter().filter(|f| ids.contains(&f.id)).map(|f| f.start()).collect();
+        let twins = self.fixtures.iter().filter(|f| !ids.contains(&f.id) && starts.contains(&f.start())).map(|f| f.id);
+        ids.iter().copied().chain(twins).collect()
+    }
+
     fn new_id(&mut self) -> u32 {
         self.next_id += 1;
         self.next_id
@@ -834,6 +864,7 @@ impl Show {
 
     /// Patche `count` fixtures identiques. Adresse donnée : fixtures consécutives à partir de
     /// celle-ci ; sinon première place libre (dans l'univers donné, ou univers après univers).
+    /// Seul un appareil identique (modèle et mode) peut partager l'adresse d'un autre.
     /// Tout ou rien : au premier conflit, aucune fixture n'est ajoutée.
     pub fn add(
         &mut self,
@@ -867,7 +898,9 @@ impl Show {
                     .find_map(|u| first_free(&occ, u, fp).map(|a| (u, a)))
                     .ok_or("plus assez de place libre dans les univers du projet (en ajouter dans le Patch)")?,
             };
-            check_free(&occ, uni, addr, fp, self.universes.0)?;
+            if !self.shares(&def.key, mode, uni, addr, None) {
+                check_free(&occ, uni, addr, fp, self.universes.0)?;
+            }
             let id = self.new_id();
             for o in occ.iter_mut().skip(uni as usize * UNIVERSE + addr as usize - 1).take(fp) {
                 *o = Some(id);
@@ -916,7 +949,9 @@ impl Show {
         if let Some(u) = universe {
             p.universe = u;
         }
-        check_free(&self.occupancy(lib, Some(id)), p.universe, p.address as u32, footprint(lib, &p), self.universes.0)?;
+        if !self.shares(&p.def, &p.mode, p.universe, p.address as u32, Some(id)) {
+            check_free(&self.occupancy(lib, Some(id)), p.universe, p.address as u32, footprint(lib, &p), self.universes.0)?;
+        }
         self.fixtures[idx] = p;
         self.fixtures.sort_by_key(|f| f.start());
         Ok(())
@@ -1265,6 +1300,21 @@ impl Show {
     }
 
     // ---- Playbacks ----------------------------------------------------------------------
+
+    /// Nomme une page Live (à partir de 0) ; un nom vide l'efface.
+    pub fn live_page_name(&mut self, page: usize, name: &str) -> Result<(), String> {
+        if page >= LIVE_PAGES {
+            return Err(format!("page {} hors limites (1 à {LIVE_PAGES})", page + 1));
+        }
+        if self.live_pages.len() <= page {
+            self.live_pages.resize(page + 1, String::new());
+        }
+        self.live_pages[page] = name.trim().chars().take(40).collect();
+        while self.live_pages.last().is_some_and(|n| n.is_empty()) {
+            self.live_pages.pop();
+        }
+        Ok(())
+    }
 
     /// Affecte (ou vide, target None) un emplacement de playback.
     /// Cas particulier : target None mais un réglage fourni (fondus, mode du bouton) = ne modifier

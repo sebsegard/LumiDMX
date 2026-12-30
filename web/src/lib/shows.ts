@@ -1,7 +1,7 @@
 // Aides pour scènes, chasers et playbacks.
 // Partagées entre plusieurs vues (Programmer, Scènes, Live, télécommande) ;
 // elles lisent `dmx` et envoient les commandes correspondantes au moteur.
-import { dmx, cmd, type Target } from './dmx.svelte';
+import { dmx, cmd, type SceneSummary, type Target } from './dmx.svelte';
 
 /** Nombre de pages de playbacks de la vue Live (slot absolu = page × perPage() + index). */
 export const PAGES = 8;
@@ -79,6 +79,35 @@ export function recordScene(folder: string | null = null) {
   if (withFx === null) return;
   const name = prompt(`Nom de la nouvelle scène${folder ? ` (dans « ${folder} »)` : ''} :`, `Scène ${dmx.scenes.length + 1}`)?.trim();
   if (name) cmd({ t: 'sceneRecord', id: null, name, folder, with_fx: withFx });
+}
+
+/** Scènes allumées par les playbacks (scène directe, ou cue en cours) ; les chasers n'y sont pas. */
+export function playingScenes(): SceneSummary[] {
+  const ids = new Set<number>();
+  for (const p of dmx.playbacks) {
+    const st = dmx.pb[p.slot];
+    if (!st?.on) continue;
+    if (p.target.kind === 'scene') ids.add(p.target.id);
+    if (p.target.kind === 'cueList') {
+      const cue = dmx.cuelists.find((l) => l.id === p.target.id)?.cues[st.step];
+      if (cue) ids.add(cue.scene);
+    }
+  }
+  return dmx.scenes.filter((s) => ids.has(s.id));
+}
+
+/** Enregistre ce qui joue maintenant dans la scène en cours (après confirmation). */
+export function captureScene(s: SceneSummary) {
+  const msg =
+    `Mettre à jour « ${s.name} » avec ce qui joue maintenant ?\n\n` +
+    'Le programmer, les dimmers de groupe, les réglages FX et les effets live allumés entrent dans la scène, puis sont relâchés.';
+  if (confirm(msg)) cmd({ t: 'sceneCapture', scene: s.id, name: null, folder: null });
+}
+
+/** Enregistre ce qui joue maintenant dans une nouvelle scène ; la scène en cours reste intacte. */
+export function captureCopy(s: SceneSummary, folder: string | null = null) {
+  const name = prompt('Nom de la nouvelle scène :', `${s.name} (copie)`)?.trim();
+  if (name) cmd({ t: 'sceneCapture', scene: s.id, name, folder: folder ?? s.folder });
 }
 
 /** Aucune valeur posée dans le programmer. */

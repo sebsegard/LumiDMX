@@ -176,7 +176,7 @@
       {#if usedPages.length > 1}
         <div class="pages">
           {#each Array.from({ length: PAGES }, (_, i) => i).filter((p) => usedPages.includes(p)) as p}
-            <button class={['chip', { sel: p === page, active: pageActive(p) }]} onclick={() => (page = p)}>Page {p + 1}</button>
+            <button class={['chip', { sel: p === page, active: pageActive(p) }]} onclick={() => (page = p)}>{dmx.livePages[p] || `Page ${p + 1}`}</button>
           {/each}
         </div>
       {/if}

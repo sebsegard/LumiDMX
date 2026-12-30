@@ -60,7 +60,7 @@
     >{label}</button>
   {/each}
   {#if !big}
-    <button class="cfg" title="Régler les boutons Strobe / Magic / Blinder (groupes, maintenu ou bascule)" onclick={() => (open = !open)}>⚙</button>
+    <button class="cfg" title="Régler les boutons Strobe / Magic / Blinder (groupes, maintenu ou bascule, vitesse, fondu)" onclick={() => (open = !open)}>⚙</button>
   {/if}
   {#if open}
     <div class="panel" role="dialog" aria-label="Réglages des boutons rapides">
@@ -84,6 +84,11 @@
             </div>
             <label class="rate">Vitesse <em>{conf(k).rate.toFixed(1)} éclairs/s</em>
               <input type="range" min="1" max="20" step="0.5" value={conf(k).rate} onchange={(e) => set(k, { rate: +e.currentTarget.value })} />
+            </label>
+          {/if}
+          {#if k === 'blinder'}
+            <label class="rate">Fondu de sortie <em>{conf(k).fadeOutMs ? `${(conf(k).fadeOutMs / 1000).toFixed(1)} s` : 'aucun (coupure nette)'}</em>
+              <input type="range" min="0" max="5" step="0.1" value={(conf(k).fadeOutMs ?? 0) / 1000} onchange={(e) => set(k, { fadeOutMs: Math.round(+e.currentTarget.value * 1000) })} />
             </label>
           {/if}
           {#if k === 'magic'}<p class="hint">Suit le tempo (BPM / Tap). Un nouveau motif toutes les 8 temps.</p>{/if}

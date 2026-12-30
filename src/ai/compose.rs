@@ -72,6 +72,11 @@ impl<'a> Ctx<'a> {
         self.resolved.iter().find(|r| r.id == id)
     }
 
+    /// Rôle proposé (« blinder », « lyre spot »…).
+    pub fn role(&self, id: u32) -> &'static str {
+        self.roles.get(&id).copied().unwrap_or("autre")
+    }
+
     pub fn name(&self, id: u32) -> String {
         self.show.fixtures.iter().find(|f| f.id == id).map(|f| f.name.clone()).unwrap_or_else(|| format!("#{id}"))
     }

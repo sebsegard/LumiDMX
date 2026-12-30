@@ -39,17 +39,19 @@ struct Assets;
 pub struct NetInfo {
     json: serde_json::Value,
     ca_der: Option<Arc<Vec<u8>>>,
+    /// Commande qui relie un assistant IA à ce moteur (connect.rs).
+    launch: Option<crate::connect::Launch>,
 }
 
 impl NetInfo {
-    pub fn new(ips: &[std::net::IpAddr], port: u16, https_port: Option<u16>, ca_der: Option<Vec<u8>>) -> Self {
+    pub fn new(ips: &[std::net::IpAddr], port: u16, https_port: Option<u16>, ca_der: Option<Vec<u8>>, launch: Option<crate::connect::Launch>) -> Self {
         let json = serde_json::json!({
             "ips": ips.iter().map(|i| i.to_string()).collect::<Vec<_>>(),
             "port": port,
             "httpsPort": https_port,
             "ca": ca_der.is_some(),
         });
-        Self { json, ca_der: ca_der.map(Arc::new) }
+        Self { json, ca_der: ca_der.map(Arc::new), launch }
     }
 }
 
@@ -58,6 +60,7 @@ impl NetInfo {
 pub fn router(engine: Arc<Engine>, net: NetInfo) -> Router {
     let info = net.clone();
     let ca = net.ca_der.clone();
+    let (launch, launch2) = (net.launch.clone(), net.launch);
     Router::new()
         .route("/api/info", get(move || async move { Json(info.json.clone()) }))
         // Autorité locale à installer sur le téléphone pour que l'HTTPS soit reconnu (voir tls.rs).
@@ -75,6 +78,12 @@ pub fn router(engine: Arc<Engine>, net: NetInfo) -> Router {
         .route("/api/library/import", post(import))
         .route("/api/library/def", get(library_def))
         .route("/api/library/save", post(library_save))
+        // Formes 3D de l'utilisateur (types d'éléments du plateau, voir shapes.rs).
+        .route(
+            "/api/shapes",
+            post(shape_import).delete(shape_remove).layer(axum::extract::DefaultBodyLimit::max(crate::shapes::MAX_BYTES + 1024)),
+        )
+        .route("/shapes/{kind}", get(shape_file))
         .route("/api/gobos", get(gobo_list))
         .route("/api/gobos/upload", post(gobo_upload))
         .route("/gobos/{*path}", get(gobo_file))
@@ -83,6 +92,12 @@ pub fn router(engine: Arc<Engine>, net: NetInfo) -> Router {
         // Musiques des timelines (jusqu'à 200 Mo).
         .route("/api/audio/upload", post(audio_upload).layer(axum::extract::DefaultBodyLimit::max(200 * 1024 * 1024)))
         .route("/audio/{name}", get(audio_file))
+        // Branchement des assistants IA : modifie des réglages de ce PC, donc réservé à ce PC.
+        .route(
+            "/api/assistants",
+            get(move |peer, headers| assistants(launch, None, peer, headers))
+                .post(move |Query(q): Query<HashMap<String, String>>, peer, headers| assistants(launch2, Some(q), peer, headers)),
+        )
         // Serveur MCP pour les assistants IA (connexions locales uniquement, voir mcp.rs).
         .route("/mcp", post(crate::mcp::http).get(|| async { StatusCode::METHOD_NOT_ALLOWED }))
         .fallback(static_handler)
@@ -150,6 +165,88 @@ async fn library_save(State(engine): State<Arc<Engine>>, Json(def): Json<EditDef
     match tokio::task::spawn_blocking(move || engine.save_fixture(def)).await {
         Ok(Ok(key)) => Json(serde_json::json!({ "key": key })).into_response(),
         Ok(Err(msg)) => (StatusCode::BAD_REQUEST, msg).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+/// Import d'une forme 3D. Corps : modèle .glb (nom, groupe et dimensions dans l'adresse) ou recette
+/// JSON complète (`shapes::Shape`). `replace=1` : remplace une forme du même nom (sinon 409).
+async fn shape_import(State(engine): State<Arc<Engine>>, Query(q): Query<HashMap<String, String>>, body: Bytes) -> Response {
+    let get = |k: &str| q.get(k).cloned().unwrap_or_default();
+    let replace = get("replace") == "1";
+    let glb = body.starts_with(b"glTF");
+    let shape = if glb {
+        let n = |k: &str| get(k).parse::<f32>().unwrap_or(0.0);
+        Ok(crate::shapes::Shape {
+            kind: String::new(),
+            label: get("label"),
+            group: get("group"),
+            size: [n("w"), n("h"), n("d")],
+            color: None,
+            parts: vec![],
+            model: true,
+            rev: 0,
+        })
+    } else {
+        serde_json::from_slice::<crate::shapes::Shape>(&body).map_err(|e| format!("ni un modèle .glb, ni une forme LumiDMX (.json) : {e}"))
+    };
+    let shape = match shape {
+        Ok(s) => s,
+        Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
+    };
+    let kind = crate::shapes::kind_of(&shape.label);
+    if !replace && engine.shapes().iter().any(|s| s.kind == kind) {
+        return (StatusCode::CONFLICT, format!("la forme « {} » existe déjà", shape.label.trim())).into_response();
+    }
+    match tokio::task::spawn_blocking(move || engine.save_shape(shape, glb.then_some(&body[..]), replace)).await {
+        Ok(Ok(s)) => Json(s).into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, e).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+async fn shape_remove(State(engine): State<Arc<Engine>>, Query(q): Query<HashMap<String, String>>) -> Response {
+    let kind = q.get("kind").cloned().unwrap_or_default();
+    match tokio::task::spawn_blocking(move || engine.remove_shape(&kind)).await {
+        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, e).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+/// Modèle .glb d'une forme connue du moteur (le chemin ne vient jamais de la requête).
+async fn shape_file(State(engine): State<Arc<Engine>>, axum::extract::Path(kind): axum::extract::Path<String>) -> Response {
+    let Some(path) = engine.shape_model(&kind) else { return StatusCode::NOT_FOUND.into_response() };
+    match tokio::task::spawn_blocking(move || std::fs::read(path)).await {
+        Ok(Ok(d)) => ([(header::CONTENT_TYPE, "model/gltf-binary"), (header::CACHE_CONTROL, "max-age=3600")], d).into_response(),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// État des assistants IA ; avec `change` (`id`, `on`), ajoute ou retire d'abord LumiDMX de leurs réglages.
+async fn assistants(
+    launch: Option<crate::connect::Launch>,
+    change: Option<HashMap<String, String>>,
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    if !crate::mcp::is_local(&peer, &headers) {
+        return (StatusCode::FORBIDDEN, "À faire sur le PC où tourne LumiDMX, à l'adresse http://localhost.").into_response();
+    }
+    let Some(launch) = launch else {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "emplacement de LumiDMX introuvable").into_response();
+    };
+    let work = move || {
+        if let Some(q) = change {
+            let get = |k: &str| q.get(k).map(String::as_str).unwrap_or("");
+            let app = crate::connect::App::from_id(get("id")).ok_or("assistant inconnu")?;
+            crate::connect::set(app, (get("on") == "1").then_some(&launch))?;
+        }
+        Ok::<_, String>(crate::connect::status(&launch))
+    };
+    match tokio::task::spawn_blocking(work).await {
+        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, e).into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }

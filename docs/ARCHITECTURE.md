@@ -63,6 +63,8 @@ flowchart LR
 | `src/fixture/` | bibliothèque de définitions (QLC+ `.qxf`, Open Fixture Library `.json`) |
 | `src/server.rs` | interface embarquée, API HTTP, WebSocket |
 | `src/project.rs` | fichiers de projet, sauvegarde automatique |
+| `src/connect.rs` | « Connecter une IA » : réglages de Claude et ChatGPT, présence des assistants |
+| `src/shapes.rs` | formes 3D de l'utilisateur (`data/shapes/` : modèles `.glb` et recettes de pièces) |
 | `src/stage.rs` | plateau 3D (salle, décor, emplacement des projecteurs) |
 | `src/tls.rs` | certificat local pour la télécommande installable (HTTPS) |
 | `web/src/` | interface Svelte 5 + TypeScript ; `web/src/lib/viz/` : visualiseur Three.js |
@@ -115,7 +117,7 @@ masters de groupe, boutons rapides appuyés, position de la timeline.
 Une fixture patchée (`Patched`) = une définition de la bibliothèque + un mode + un univers + une
 adresse. À chaque modification du patch, le moteur la **résout** (`show::resolve` → `Resolved`) :
 la liste de ses canaux avec, pour chacun, son **attribut** (dimmer, rouge, pan, gobo…), sa valeur
-par défaut, son **adresse absolue** et s'il est un canal « master ».
+par défaut (pan et tilt d’une lyre : le centre), son **adresse absolue** et s'il est un canal « master ».
 
 - **Adresse absolue** = `univers × 512 + adresse − 1`. Tous les univers sont mis bout à bout dans
   un seul tableau de `CHANNELS = 8 × 512` canaux ; seuls les univers du projet sont envoyés aux
@@ -158,13 +160,26 @@ Règles de fusion entre couches :
   entre pistes de timeline, la piste du haut.
 - Un **playback** à niveau `l` multiplie ses intensités par `l` (HTP) et applique ses autres valeurs
   dès que `l > 0` : le fader dose l'intensité sans fausser la couleur.
-- Le **programmer** passe devant les scènes ; le live (playbacks, programmer, effets live) passe
+- Une **scène lancée prend la main** (`scene_takes_over`) : le programmer et les dimmers de groupe
+  lâchent les canaux qu'elle règle ou que ses effets animent, et gardent les autres. Cela vaut pour un
+  GO, un flash, un fader de playback qui quitte 0 et une cue ; pas pour les clips d'une timeline.
+- **`Event::Base`** diffuse ce que donnent les scènes avant leurs effets (un dimmer animé vaut sa
+  crête) : l'onglet Programmer l'affiche pour les canaux non réglés.
+- **`SceneCapture`** réenregistre une scène en cours avec ce qui joue par-dessus (`captured_scene`) :
+  l'image reste la même une fois le programmer, les dimmers de groupe et les effets live relâchés.
+- Ce qu'on règle ensuite dans le **programmer** passe devant les scènes ; le live (playbacks, programmer, effets live) passe
   devant la timeline. Au **lancement d'une timeline**, le live est relâché (`release_live`) pour
   qu'elle se voie.
 - **Faders bruts** : HTP sur les intensités ; ailleurs, ils s'appliquent seulement si ni le
   programmer, ni un effet, ni un bouton rapide n'a écrit le canal (canaux libres : machine à fumée…).
 - Le **programmer** ne réécrit pas un dimmer déjà animé par un effet Beam d'une scène jouée (cet effet
   est lui-même plafonné par le dimmer du programmer).
+- **Dimmer de groupe MIDI à 0** : le programmer ne garde pas de valeur, mais les fixtures sont tenues
+  éteintes (`dim_zero`), scènes et effets compris, jusqu'à ce que le fader remonte ou qu'une scène qui
+  pilote leur intensité soit lancée (`scene_takes_over`). « Effacer le programmer » les libère aussi.
+  Le retour vers un fader motorisé (`group_dimmer_level`) donne la valeur tenue par le fader, sinon
+  l'intensité des scènes en cours : niveau visé, sans fondu ni battement d'effet. Les clips d'une
+  timeline ne déplacent pas les faders.
 - Les **zones** remappent la course pan / tilt de chaque lyre dans les limites réglées (sécurité :
   ne jamais éblouir le public), quelle que soit la couche qui a écrit la position.
 
@@ -325,6 +340,7 @@ serveur. Détails : [MCP.md](MCP.md).
 | `fixtures/` | définitions ajoutées ou modifiées (QLC+ / OFL) |
 | `audio/` | musiques des timelines |
 | `gobos/` | images de gobos ajoutées |
+| `shapes/` | formes 3D ajoutées (communes à tous les projets, à copier avec eux sur un autre PC) |
 | `artnet.json` | réglages de sortie de ce PC (Art-Net, univers USB) |
 | `sound.json` | son en direct de ce PC (entrée audio, sensibilité, suivi du tempo) |
 | `mcp.json` | mode spectacle (assistants IA en lecture seule) |

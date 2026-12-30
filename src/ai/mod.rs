@@ -13,6 +13,8 @@
 pub mod audio;
 pub mod compose;
 pub mod fixtures;
+pub mod live;
+pub mod plateau;
 pub mod rig;
 
 use crate::engine::{Command, Engine, Event};
@@ -32,6 +34,7 @@ pub const GUIDES: &[(&str, &str, &str)] = &[
     ("style", "Guide de style : composer un show par genre (en rôles, pour tout parc)", include_str!("guides/style.md")),
     ("effets", "Guide des effets : formes, réglages, limites, valeurs de départ", include_str!("guides/effets.md")),
     ("fixtures", "Guide : écrire une définition de fixture à partir d'une notice", include_str!("guides/fixtures.md")),
+    ("plan", "Guide : du plan de feu au patch et à la vue 3D", include_str!("guides/plan.md")),
 ];
 
 /// Texte d'un guide par son nom.
@@ -169,7 +172,7 @@ impl Ai {
         rig::describe(&fixtures, &groups, universes, &presets)
     }
 
-    /// Contenu du projet : dossiers, scènes, chasers, timelines, enchaînement.
+    /// Contenu du projet : dossiers, scènes, chasers, grille Live, timelines, enchaînement.
     pub fn show(&self) -> Value {
         let mut v = json!({});
         let mut timelines = vec![];
@@ -213,6 +216,7 @@ impl Ai {
             let name = |id: &u32| timelines.iter().find(|t| t.id == *id).map(|t| t.name.clone()).unwrap_or_else(|| format!("#{id}"));
             v["setlist"] = json!({ "items": s.items.iter().map(name).collect::<Vec<_>>(), "gap": s.gap, "auto": s.auto });
         }
+        v["live"] = self.engine.read_show(|s, _| live::describe(s));
         v
     }
 
@@ -732,6 +736,29 @@ impl Ai {
         let universe = a.get("universe").and_then(Value::as_u64).map(|u| u.clamp(1, crate::engine::MAX_UNIVERSES as u64) as u8 - 1);
         let address = a.get("address").and_then(Value::as_u64).map(|x| x.clamp(1, 512) as u16);
         let group = text(a, "group");
+        // Adresses une par une (plan de feu) : (univers, adresse), « 2.37 » ou 37 dans `universe`.
+        let spots: Vec<(u8, u16)> = list(a, "addresses")
+            .iter()
+            .map(|v| {
+                let bad = || format!("adresse {v} : entier 1..512, ou texte « univers.adresse » (ex. \"2.37\")");
+                let (u, x) = match (v.as_u64(), v.as_str()) {
+                    (Some(x), _) => (universe.map_or(1, |u| u as u64 + 1), x),
+                    (None, Some(s)) => match s.trim().split_once(['.', '/', ':']) {
+                        Some((u, x)) => (u.trim().parse().map_err(|_| bad())?, x.trim().parse().map_err(|_| bad())?),
+                        None => (universe.map_or(1, |u| u as u64 + 1), s.trim().parse().map_err(|_| bad())?),
+                    },
+                    _ => return Err(bad()),
+                };
+                if !(1..=crate::engine::MAX_UNIVERSES as u64).contains(&u) || !(1..=512).contains(&x) {
+                    return Err(bad());
+                }
+                Ok((u as u8 - 1, x as u16))
+            })
+            .collect::<Result<_, String>>()?;
+        let names: Vec<String> = list(a, "names").iter().filter_map(Value::as_str).map(|s| s.trim().to_string()).collect();
+        if !names.is_empty() && names.len() != if spots.is_empty() { count as usize } else { spots.len() } {
+            return Err(format!("« names » : un nom par appareil attendu, {} reçus", names.len()));
+        }
         self.edit_lib(a, format!("patch_fixtures « {key} »"), |show, _, lib| {
             let def = lib.get(&key).ok_or(format!("modèle « {key} » absent de la bibliothèque : chercher la clé avec search_fixtures"))?;
             let mode = match text(a, "mode") {
@@ -747,15 +774,30 @@ impl Ai {
                 }
             };
             let mut notes = Vec::new();
-            if let Some(u) = universe {
+            if let Some(u) = spots.iter().map(|s| s.0).chain(universe).max() {
                 if u >= show.universes.0 {
                     show.set_universes(u + 1)?;
                     notes.push(format!("le projet passe à {} univers", u + 1));
                 }
             }
             let before: Vec<u32> = show.fixtures.iter().map(|f| f.id).collect();
-            show.add(lib, &key, &mode, address, universe, count, name.clone())?;
-            let new: Vec<u32> = show.fixtures.iter().map(|f| f.id).filter(|id| !before.contains(id)).collect();
+            if spots.is_empty() {
+                show.add(lib, &key, &mode, address, universe, count, name.clone())?;
+            }
+            for (i, (u, x)) in spots.iter().enumerate() {
+                show.add(lib, &key, &mode, Some(*x), Some(*u), 1, name.clone()).map_err(|e| format!("appareil {} ({}.{x}) : {e}", i + 1, u + 1))?;
+            }
+            // Dans l'ordre demandé (les ids croissent), et non dans l'ordre des adresses.
+            let mut new: Vec<u32> = show.fixtures.iter().map(|f| f.id).filter(|id| !before.contains(id)).collect();
+            new.sort_unstable();
+            for (i, id) in new.iter().enumerate() {
+                let Some(f) = show.fixtures.iter_mut().find(|f| f.id == *id) else { continue };
+                if let Some(n) = names.get(i).filter(|n| !n.is_empty()) {
+                    f.name = n.clone();
+                } else if let (false, Some(n)) = (spots.len() < 2, &name) {
+                    f.name = format!("{n} {}", i + 1);
+                }
+            }
             let channels = def.mode(&mode).map(|(_, m)| m.channels.len()).unwrap_or(0);
             let added: Vec<Value> = show
                 .fixtures
@@ -1049,13 +1091,13 @@ impl Ai {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::engine::CHANNELS;
 
     /// Moteur de test : un PAR LED 7 canaux (adresse 1 : dimmer, R, G, B…) et deux lyres
     /// génériques 11 canaux (adresses 10 et 21) dans le groupe « Lyres ».
-    fn setup() -> (Arc<Engine>, Arc<Ai>, Vec<u32>) {
+    pub fn setup() -> (Arc<Engine>, Arc<Ai>, Vec<u32>) {
         let dir = std::env::temp_dir().join(format!("lumidmx-ai-test-{}-{:?}", std::process::id(), std::thread::current().id()));
         let _ = std::fs::remove_dir_all(&dir);
         let e = Engine::new(dir);
@@ -1238,6 +1280,86 @@ mod tests {
         assert_eq!(ai.rig().presets[0].fixtures.len(), 1);
         assert_eq!(ai.delete_items(&json!({ "kind": "position", "items": ["public"] })).unwrap()["deleted"][0], "Public");
         assert_eq!(ai.delete_items(&json!({ "kind": "group", "items": ["Contre"] })).unwrap()["deleted"][0], "Contre");
+    }
+
+    /// Du plan de feu au plateau : patch aux adresses données, salle, ponts, projecteurs, retour arrière.
+    #[test]
+    fn lighting_plan_to_stage() {
+        let (e, ai, ids) = setup();
+        let par = "generic/led-par-rgb-7ch";
+        // Adresses dans l'ordre du plan, univers 2 ajouté ; noms = repères du plan.
+        let p = ai
+            .patch_fixtures(&json!({ "model": par, "mode": "7 canaux", "addresses": ["2.20", "2.1", 60], "names": ["P1", "P2", "P3"], "group": "Face" }))
+            .unwrap();
+        let g = ai.rig().groups.into_iter().find(|g| g.name == "Face").unwrap();
+        assert_eq!(g.fixtures, ["P1", "P2", "P3"], "{p}");
+        let addr = |n: &str| ai.rig().fixtures.into_iter().find(|f| f.name == n).unwrap().address;
+        assert_eq!((addr("P1"), addr("P2"), addr("P3")), ("2.20".into(), "2.1".into(), "1.60".into()));
+        // Adresse déjà prise : refus, et rien n'est patché à moitié.
+        let n = ai.rig().fixtures.len();
+        assert!(ai.patch_fixtures(&json!({ "model": par, "mode": "7 canaux", "addresses": [200, "2.3"] })).unwrap_err().contains("2.3"));
+        assert!(ai.patch_fixtures(&json!({ "model": par, "mode": "7 canaux", "addresses": ["2.600"] })).is_err());
+        assert_eq!(ai.rig().fixtures.len(), n);
+
+        // Salle : essai sans effet, puis création.
+        let room = json!({ "room": { "width": 12, "depth": 16, "height": 6 }, "objects": [
+            { "kind": "deck", "name": "Scène", "pos": [0, 0, -5.5], "size": [8, 1, 5] },
+            { "kind": "truss", "name": "Pont de face", "pos": [0, 4.5, -2], "size": [8, 0.3, 0.3] },
+            { "kind": "truss", "name": "Latéral", "pos": [-5, 4, 0], "size": [6, 0.3, 0.3], "rot": [0, 90, 0] },
+            { "kind": "tower", "name": "Tour", "pos": [5, 0, -2] }
+        ] });
+        let mut dry = room.clone();
+        dry["dry_run"] = json!(true);
+        ai.set_stage(&dry).unwrap();
+        assert!(ai.get_stage()["objects"].as_array().unwrap().is_empty());
+        let r = ai.set_stage(&room).unwrap();
+        assert!(r.get("warnings").is_none(), "{r}");
+        assert!(ai.set_stage(&json!({ "objects": [{ "kind": "pont", "pos": [0, 0, 0] }] })).unwrap_err().contains("truss"));
+
+        let r = ai
+            .place_fixtures(&json!({ "placements": [
+                { "fixtures": "Face", "on": "pont de face", "positions": [-3, 0, 3], "beam": 30 },
+                { "fixtures": ["Spot 1", "Spot 2"], "on": "Latéral" },
+                { "fixtures": "PAR", "on": "Tour", "positions": [2] }
+            ] }))
+            .unwrap();
+        assert_eq!(r["not_placed"], json!([]));
+        assert!(r.get("warnings").is_none(), "{r}");
+        let place = |name: &str| {
+            e.read_show(|s, _| {
+                let id = s.fixtures.iter().find(|f| f.name == name).unwrap().id;
+                s.stage.fixtures.iter().find(|f| f.fixture == id).unwrap().clone()
+            })
+        };
+        let p1 = place("P1");
+        assert_eq!((p1.pos, p1.beam), ([-3.0, 4.48, -2.0], Some(30.0)));
+        // Vise les musiciens : 1,3 m derrière le nez de scène, à hauteur de visage.
+        assert_eq!(p1.rot, plateau::aim(p1.pos, [-1.35, 2.5, -4.3]));
+        // Pont tourné : les lyres suivent sa longueur (z), tête en bas ; gauche du pont = vers le public.
+        let (s1, s2) = (place("Spot 1"), place("Spot 2"));
+        assert!((s1.pos[2] - 2.75).abs() < 0.01 && (s2.pos[2] + 2.75).abs() < 0.01 && (s1.pos[0] + 5.0).abs() < 0.01, "{:?} {:?}", s1.pos, s2.pos);
+        assert_eq!(s1.rot, [180.0, 90.0, 0.0]);
+        assert_eq!(place("PAR").pos[1], 2.0);
+
+        // Nombre de positions faux, support inconnu, hors de la salle.
+        assert!(ai.place_fixtures(&json!({ "placements": [{ "fixtures": "Face", "on": "Pont de face", "positions": [1] }] })).unwrap_err().contains("3 nombres"));
+        assert!(ai.place_fixtures(&json!({ "placements": [{ "fixtures": "PAR", "on": "Pont 9" }] })).unwrap_err().contains("Pont de face"));
+        let r = ai.place_fixtures(&json!({ "placements": [{ "fixtures": "Spot 1", "at": [9, 0, 0], "aim": "public" }] })).unwrap();
+        assert_eq!(r["warnings"].as_array().unwrap().len(), 2, "{r}");
+        assert_eq!(place("Spot 1").rot, [0.0, 0.0, 0.0]); // au sol : posée
+        // Retour arrière : la lyre retrouve sa place sur le pont.
+        ai.undo(&json!({})).unwrap();
+        assert_eq!(place("Spot 1").rot, [180.0, 90.0, 0.0]);
+
+        // Modifier un élément par son nom ne touche que ce qui est donné ; mode spectacle : refusé.
+        ai.set_stage(&json!({ "objects": [{ "id": "Pont de face", "pos": [0, 5, -2] }] })).unwrap();
+        let o = e.read_show(|s, _| s.stage.objects.iter().find(|o| o.name == "Pont de face").unwrap().clone());
+        assert_eq!((o.pos[1], o.size[0]), (5.0, 8.0));
+        ai.place_fixtures(&json!({ "remove": "PAR" })).unwrap();
+        assert_eq!(ai.get_stage()["not_placed"], json!(["PAR"]));
+        e.apply(Command::AiLock { on: true }).unwrap();
+        assert!(ai.set_stage(&json!({ "haze": 0.1 })).unwrap_err().contains("mode spectacle"));
+        let _ = ids;
     }
 
     #[test]

@@ -2,6 +2,9 @@
 // lecture de la bibliothèque de fixtures, édition de définitions, envoi de
 // fichiers (gobos, fixtures importées, musiques). Toutes les routes sont sous /api.
 
+import type { Vec3 } from './dmx.svelte';
+import type { UserShape } from './viz/shapes';
+
 /** Entrée de la bibliothèque de fixtures (résumé, sans les canaux). */
 export interface LibraryEntry {
   key: string;
@@ -81,4 +84,20 @@ export async function uploadAudio(file: File): Promise<string> {
   const text = await r.text();
   if (!r.ok) throw new Error(text || `envoi impossible (${r.status})`);
   return JSON.parse(text).name;
+}
+
+/** Importe une forme 3D (.glb avec nom et dimensions, ou .json complet). */
+export async function importShape(file: File, q: { label: string; group?: string; size?: Vec3; replace: boolean }): Promise<UserShape> {
+  const p = new URLSearchParams({ label: q.label, group: q.group ?? '', replace: q.replace ? '1' : '0' });
+  q.size?.forEach((x, i) => p.set('whd'[i], String(x)));
+  const r = await fetch(`/api/shapes?${p}`, { method: 'POST', body: file });
+  const text = await r.text();
+  if (!r.ok) throw new Error(text || `envoi impossible (${r.status})`);
+  return JSON.parse(text);
+}
+
+/** Supprime une forme 3D de l'utilisateur. */
+export async function removeShape(kind: string) {
+  const r = await fetch(`/api/shapes?kind=${encodeURIComponent(kind)}`, { method: 'DELETE' });
+  if (!r.ok) throw new Error(await r.text());
 }

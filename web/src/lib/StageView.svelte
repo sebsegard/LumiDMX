@@ -10,7 +10,9 @@
   import { onMount } from 'svelte';
   import { dmx, cmd, wantFrames, fmtAddr, type Stage, type StageObject, type FixturePlace, type Vec3 } from './dmx.svelte';
   import { Stage3D, type Sel, type ViewPreset } from './viz/Stage3D';
-  import { CATALOG, catalogItem } from './viz/objects';
+  import { CATALOG } from './viz/objects';
+  import ShapeImport from './ShapeImport.svelte';
+  import { removeShape } from './api';
   import { defaultStage } from './viz/defaultStage';
   import { fixtureInfo } from './viz/fixtureState';
   import { loadViewSettings, saveViewSettings, VIEWS, QUALITIES } from './viz/settings';
@@ -116,6 +118,25 @@
   let info = $derived(f ? fixtureInfo(f) : null);
   let placed = $derived(new Set(stage.fixtures.map((f) => f.fixture)));
   let patchById = $derived(new Map(dmx.patch.map((f) => [f.id, f])));
+  // Types proposés : intégrés, puis formes de l'utilisateur.
+  let catalog = $derived([...CATALOG, ...dmx.shapes.map((s) => ({ ...s, color: s.color ?? '#8a8f99', hint: undefined as string | undefined }))]);
+  let groups = $derived([...new Set(catalog.map((c) => c.group))]);
+  let addShape = $derived(dmx.shapes.find((s) => s.kind === addKind));
+  const catalogItem = (k: string) => catalog.find((c) => c.kind === k);
+
+  async function deleteShape() {
+    if (!addShape) return;
+    const n = stage.objects.filter((o) => o.kind === addKind).length;
+    const used = n ? ` ${n} élément(s) de ce plateau l'utilisent et deviendront des boîtes.` : '';
+    if (!confirm(`Supprimer définitivement la forme « ${addShape.label} » de ce PC ?${used} Les autres projets qui l'utilisent sont aussi concernés.`)) return;
+    try {
+      await removeShape(addKind);
+      addKind = 'deck';
+    } catch (e) {
+      alert((e as Error).message);
+    }
+  }
+
   const stageTop = () => stage.objects.find((o) => o.kind === 'deck')?.size[1] ?? 1;
   const stageZ = () => {
     const d = stage.objects.find((o) => o.kind === 'deck');
@@ -123,10 +144,11 @@
   };
 
   function addObject() {
-    const c = catalogItem(addKind)!;
+    const c = catalogItem(addKind);
+    if (!c) return;
     const id = Math.max(stage.nextId, ...stage.objects.map((o) => o.id), 0) + 1;
     stage.nextId = id;
-    const onStage = ['drums', 'amp', 'bassamp', 'keyboard', 'mic', 'guitar', 'monitor', 'person'].includes(c.kind);
+    const onStage = ['drums', 'amp', 'bassamp', 'keyboard', 'mic', 'guitar', 'monitor', 'person', 'choir', 'violin', 'cello', 'flute', 'clarinet', 'trumpet', 'mallets', 'bassdrum', 'timpani'].includes(c.kind) || ['Instruments', 'Public et musiciens', 'Son'].includes(addShape?.group ?? '');
     const y = onStage ? stageTop() : c.kind === 'truss' ? 4.5 : 0;
     const z = onStage ? stageZ() : 0;
     stage.objects.push({ id, kind: c.kind, name: c.label, pos: [0, y, z], rot: [0, 0, 0], size: [...c.size] as Vec3 });
@@ -202,7 +224,6 @@
   }
 
   const kindLabel = (k: string) => catalogItem(k)?.label ?? k;
-  const groups = [...new Set(CATALOG.map((c) => c.group))];
   const typeLabel: Record<string, string> = { spot: 'lyre spot', wash: 'lyre wash', par: 'PAR', dimmer: 'trad.', bar: 'barre' };
   const fxInfo = (id: number) => {
     const f = patchById.get(id);
@@ -223,11 +244,13 @@
       <select bind:value={addKind}>
         {#each groups as g}
           <optgroup label={g}>
-            {#each CATALOG.filter((c) => c.group === g) as c}<option value={c.kind}>{c.label}</option>{/each}
+            {#each catalog.filter((c) => c.group === g) as c}<option value={c.kind}>{c.label}</option>{/each}
           </optgroup>
         {/each}
       </select>
       <button class="wide" onclick={addObject}>+ Ajouter</button>
+      {#if addShape}<button class="wide" onclick={deleteShape}>Supprimer cette forme…</button>{/if}
+      <ShapeImport {groups} taken={(l) => dmx.shapes.some((s) => s.label.toLowerCase() === l.trim().toLowerCase())} ondone={(k) => (addKind = k)} />
     </section>
     <section class="list">
       <h3>Projecteurs <span class="count">{stage.fixtures.length}/{dmx.patch.length}</span></h3>
@@ -304,9 +327,11 @@
         {@render vec('Rotation (°)', selObject, 'rot', ['x', 'y', 'z'], 5)}
         {@render vec('Dimensions (m)', selObject, 'size', ['largeur', 'hauteur', 'prof.'], 0.05)}
         {#if catalogItem(selObject.kind)?.hint}<p class="hint">{catalogItem(selObject.kind)?.hint}</p>{/if}
+        {#if !dmx.shapes.find((s) => s.kind === selObject!.kind)?.model}
         <label>Couleur
           <input type="color" value={selObject.color ?? catalogItem(selObject.kind)?.color ?? '#555555'} onchange={(e) => ((selObject!.color = e.currentTarget.value), changed())} />
         </label>
+        {/if}
         <div class="row">
           <button onclick={duplicate}>Dupliquer</button>
           <button class="danger" onclick={removeSelected}>Supprimer</button>

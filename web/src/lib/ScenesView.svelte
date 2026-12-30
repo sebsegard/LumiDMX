@@ -3,12 +3,13 @@
   // Le contenu des scènes reste dans le moteur ; la vue n'en voit que le résumé
   // (dmx.scenes), plus dmx.chasers et dmx.folders (chemins « A/B »).
   // Commandes : `sceneLoad` (charger dans le programmer pour la modifier), `sceneRecord`
-  // (mettre à jour depuis le programmer), `sceneRename`, `sceneDelete`, `chaserSave`
+  // (mettre à jour depuis le programmer), `sceneCapture` (scène allumée : y enregistrer ce qui joue), `sceneRename`, `sceneDelete`, `chaserSave`
   // (id null = nouveau), `chaserDelete`, `folderCreate` / `folderRename` / `folderDelete`,
   // `itemMove`, et `playbackAssign` (envoi vers la vue Live, via shows.ts).
   // Le brouillon de chaser est local jusqu'à « Enregistrer ».
   import { dmx, cmd, showError, type Chaser, type ChaserMode, type SceneSummary, type CueList } from './dmx.svelte';
-  import { MODE_LABEL, assignToFreeSlot, programmerEmpty, sceneName, recordScene, nothingToRecord, askWithFx } from './shows';
+  import { MODE_LABEL, assignToFreeSlot, programmerEmpty, sceneName, recordScene, nothingToRecord, askWithFx, playingScenes, captureScene } from './shows';
+  import SaveCurrent from './SaveCurrent.svelte';
   import CueListEditor from './CueListEditor.svelte';
 
   /** Liste de cues en cours de modification (éditeur de droite). */
@@ -73,8 +74,11 @@
     const name = prompt('Nouveau nom ?', cur)?.trim();
     if (name && name !== cur) cmd({ t: 'sceneRename', id, name });
   }
+  let playing = $derived(new Set(playingScenes().map((s) => s.id)));
   function update(s: SceneSummary) {
-    if (nothingToRecord()) return showError('Rien à enregistrer : chargez la scène, modifiez-la (programmer, effets), puis mettez à jour.');
+    // Scène allumée : elle garde son contenu et prend ce qui joue par-dessus, effets compris.
+    if (playing.has(s.id)) return captureScene(s);
+    if (nothingToRecord()) return showError('Rien à enregistrer : lancez la scène (ou chargez-la), modifiez-la, puis mettez à jour.');
     if (!confirm(`Remplacer le contenu de « ${s.name} » par le programmer actuel ?`)) return;
     const withFx = askWithFx();
     if (withFx === null) return;
@@ -136,6 +140,7 @@
       <button class="primary" disabled={nothingToRecord()} onclick={() => recordScene(current || null)} title="Enregistre les valeurs du programmer dans une nouvelle scène, dans le dossier courant">
         ● Enregistrer le programmer
       </button>
+      <SaveCurrent folder={current || null} />
       <button onclick={() => newFolder(current && depth(current) < 2 ? current : parentOf(current))}>+ Dossier</button>
       <span class="where">Destination : <strong>{current || 'Racine'}</strong></span>
     </div>
@@ -221,14 +226,14 @@
     </div>
   {/each}
   {#each scenesIn(path) as s (s.id)}
-    <div class="item" style:--lvl={level}>
-      <span class="ico" title="Scène">▣</span>
+    <div class={['item', { playing: playing.has(s.id) }]} style:--lvl={level}>
+      <span class="ico" title={playing.has(s.id) ? 'Scène en cours' : 'Scène'}>{playing.has(s.id) ? '▶' : '▣'}</span>
       <div class="info">
         <span class="name">{s.name}</span>
         <span class="meta">{s.fixtures} fixtures · {s.channels} canaux{#if s.effects} · <em class="fxn">{s.effects} FX</em>{/if}</span>
       </div>
       <button onclick={() => cmd({ t: 'sceneLoad', id: s.id })} title="Charger dans le programmer">Charger</button>
-      <button onclick={() => update(s)} title="Remplacer par le programmer">MàJ</button>
+      <button onclick={() => update(s)} title={playing.has(s.id) ? 'Mettre à jour avec ce qui joue maintenant (programmer et effets)' : 'Remplacer par le programmer'}>MàJ</button>
       <button onclick={() => rename(s.id, s.name)} title="Renommer">✎</button>
       <button onclick={() => toLive('scene', s.id)} title="Affecter au premier playback libre">→ Live</button>
       {@render moveSelect('scene', s.id, s.folder)}
@@ -307,6 +312,13 @@
     color: var(--muted);
   }
   .where strong {
+    color: var(--accent);
+  }
+  .item.playing {
+    box-shadow: inset 3px 0 var(--accent);
+  }
+  .item.playing .ico,
+  .item.playing .name {
     color: var(--accent);
   }
   .hint,

@@ -546,7 +546,7 @@
             <button draggable="true" ondragstart={(e) => onDragStart(e, { kind: 'quick', id: k })} onclick={() => addClip({ kind: 'quick', id: k })}
               style:border-left-color={clipColor({ kind: 'quick', id: k })}>⚡ {label}</button>
           {/each}
-          {#if !dmx.scenes.length}<p class="hint">Enregistrez des scènes (Programmer → Enregistrer scène ; cochez « effets » pour y inclure les FX) pour les poser ici.</p>{/if}
+          {#if !dmx.scenes.length}<p class="hint">Enregistrez des scènes (Programmer → Nouvelle scène ; cochez « effets » pour y inclure les FX) pour les poser ici.</p>{/if}
         </div>
       </section>
       <section class="inspector">

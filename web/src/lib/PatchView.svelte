@@ -5,7 +5,7 @@
   // Commandes : `patchAdd` (adresse/univers null = premier emplacement libre choisi par le
   // moteur), `patchRemove`, `patchUpdate` (nom, mode, adresse, univers), `patchFxPos`
   // (numéro FX), `universes` (nombre d'univers du projet). FixtureEditor édite les définitions.
-  import { dmx, cmd, showError, UNIVERSE, MAX_UNIVERSES, fmtAddr } from './dmx.svelte';
+  import { dmx, cmd, showError, UNIVERSE, MAX_UNIVERSES, fmtAddr, startOf } from './dmx.svelte';
   import { fetchLibrary, importFixture, fetchDef, type LibraryEntry, type EditDef } from './api';
   import FixtureEditor from './FixtureEditor.svelte';
 
@@ -38,7 +38,10 @@
     editor = null;
     library = await fetchLibrary();
     const e = library.find((x) => x.key === key);
-    if (e) choose(e);
+    if (e) {
+      choose(e);
+      setOpen(makerOf(e), true);
+    }
   }
 
   let library = $state<LibraryEntry[]>([]);
@@ -56,15 +59,31 @@
     fetchLibrary().then((l) => (library = l)).catch((e) => showError(e.message));
   });
 
-  let filtered = $derived.by(() => {
+  // Bibliothèque rangée par fabricant (clé « fabricant/modèle » : la casse du nom ne compte pas).
+  // Une recherche ouvre les dossiers trouvés ; sinon chacun garde son état, retenu sur ce poste.
+  const makerOf = (e: LibraryEntry) => e.key.split('/')[0];
+  const searching = $derived(query.trim() !== '');
+  let makers = $derived.by(() => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    return library
-      .filter((e) => {
-        const hay = `${e.manufacturer} ${e.model} ${e.kind}`.toLowerCase();
-        return words.every((w) => hay.includes(w));
-      })
-      .slice(0, 300);
+    const by = new Map<string, { id: string; name: string; entries: LibraryEntry[] }>();
+    for (const e of library) {
+      const hay = `${e.manufacturer} ${e.model} ${e.kind}`.toLowerCase();
+      if (!words.every((w) => hay.includes(w))) continue;
+      const id = makerOf(e);
+      if (!by.has(id)) by.set(id, { id, name: e.manufacturer || 'Sans fabricant', entries: [] });
+      by.get(id)!.entries.push(e);
+    }
+    const cmp = (a: string, b: string) => a.localeCompare(b, 'fr', { numeric: true, sensitivity: 'base' });
+    const list = [...by.values()].sort((a, b) => cmp(a.name, b.name));
+    for (const m of list) m.entries.sort((a, b) => cmp(a.model, b.model));
+    return list;
   });
+  const OPEN_KEY = 'lumidmx.patch.makers';
+  let openMakers = $state<string[]>((localStorage.getItem(OPEN_KEY) ?? '').split(' ').filter(Boolean));
+  function setOpen(id: string, on: boolean) {
+    openMakers = on ? [...new Set([...openMakers, id])] : openMakers.filter((x) => x !== id);
+    localStorage.setItem(OPEN_KEY, openMakers.join(' '));
+  }
 
   let footprint = $derived(chosen?.modes.find((m) => m.name === mode)?.channels ?? 0);
 
@@ -154,13 +173,33 @@
       </ul>
     {/if}
     <ul class="list">
-      {#each filtered as e (e.key)}
+      {#each makers as m (m.id)}
         <li>
-          <button class={['entry', { on: chosen?.key === e.key }]} onclick={() => choose(e)}>
-            <span class="model">{e.model}</span>
-            <span class="meta">{e.manufacturer} · {e.kind || '—'} · {e.source}</span>
+          <button
+            class="maker"
+            aria-expanded={searching || openMakers.includes(m.id)}
+            disabled={searching}
+            onclick={() => setOpen(m.id, !openMakers.includes(m.id))}
+          >
+            <span class="arrow">{searching || openMakers.includes(m.id) ? '▾' : '▸'}</span>
+            <span class="model">{m.name}</span>
+            <span class="count">{m.entries.length}</span>
           </button>
+          {#if searching || openMakers.includes(m.id)}
+            <ul class="models">
+              {#each m.entries as e (e.key)}
+                <li>
+                  <button class={['entry', { on: chosen?.key === e.key }]} onclick={() => choose(e)}>
+                    <span class="model">{e.model}</span>
+                    <span class="meta">{e.kind || '—'} · {e.source}</span>
+                  </button>
+                </li>
+              {/each}
+            </ul>
+          {/if}
         </li>
+      {:else}
+        <li class="none">{searching ? 'Aucun modèle trouvé.' : 'Bibliothèque vide.'}</li>
       {/each}
     </ul>
 
@@ -281,7 +320,7 @@
                   }}
                 />
               </td>
-              <td class="dim mono">{fmtAddr(f)}–{f.address + Math.max(f.footprint, 1) - 1}</td>
+              <td class="dim mono">{fmtAddr(f)}–{f.address + Math.max(f.footprint, 1) - 1}{#if dmx.patch.some((o) => o.id !== f.id && startOf(o) === startOf(f))}<span title="Même adresse qu'un autre appareil identique : ils réagissent ensemble"> ⧉ partagée</span>{/if}</td>
               <td>
                 <input
                   class="fxn"
@@ -405,6 +444,39 @@
     min-height: 120px;
     border: 1px solid var(--line);
     border-radius: 6px;
+  }
+  .maker {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    text-align: left;
+    border: none;
+    border-bottom: 1px solid var(--line);
+    border-radius: 0;
+    padding: 8px 10px;
+    background: transparent;
+  }
+  .maker:disabled {
+    opacity: 1;
+    cursor: default;
+  }
+  .maker .model {
+    flex: 1;
+  }
+  .arrow {
+    width: 12px;
+    color: var(--muted);
+  }
+  .models {
+    list-style: none;
+    margin: 0;
+    padding: 0 0 0 20px;
+  }
+  .none {
+    padding: 10px;
+    color: var(--muted);
+    font-size: 13px;
   }
   .entry {
     width: 100%;

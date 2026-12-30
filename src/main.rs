@@ -13,6 +13,7 @@
 
 mod ai;
 mod audio;
+mod connect;
 mod dmx;
 mod engine;
 mod fixture;
@@ -23,6 +24,7 @@ mod midimap;
 mod playback;
 mod project;
 mod server;
+mod shapes;
 mod show;
 mod sound;
 mod stage;
@@ -159,6 +161,8 @@ async fn main() {
     println!("Données : {}", data.display());
     // Le moteur charge la bibliothèque de fixtures et le dernier projet depuis le dossier data/.
     let engine = engine::Engine::new(data.clone());
+    // Commande à donner aux assistants IA (« Connecter une IA »).
+    let launch = connect::Launch::current(args.port, &data).ok();
     // Thread de sortie : c'est lui qui « fait tourner » la console (rendu à chaque trame,
     // avance des timelines, publication des niveaux), même sans interface DMX branchée.
     dmx::spawn_output(engine.clone(), spec, args.rate);
@@ -181,7 +185,7 @@ async fn main() {
                     https_port = Some(args.https_port);
                     ca_der = Some(files.ca_der);
                     let https_addr = SocketAddr::from(([0, 0, 0, 0], args.https_port));
-                    let net = server::NetInfo::new(&ips, args.port, https_port, ca_der.clone());
+                    let net = server::NetInfo::new(&ips, args.port, https_port, ca_der.clone(), launch.clone());
                     let app = server::router(engine.clone(), net);
                     // Serveur HTTPS en tâche de fond ; le serveur HTTP ci-dessous tient le programme en vie.
                     tokio::spawn(async move {
@@ -207,7 +211,7 @@ async fn main() {
     }
     println!("Fermer cette fenêtre (ou Ctrl+C) arrête LumiDMX.");
     // Serveur HTTP principal, jusqu'à Ctrl+C (les threads DMX et MIDI s'arrêtent avec le processus).
-    let net = server::NetInfo::new(&ips, args.port, https_port, ca_der);
+    let net = server::NetInfo::new(&ips, args.port, https_port, ca_der, launch);
     // Adresse du client fournie aux routes (le serveur MCP n'accepte que les connexions locales).
     axum::serve(listener, server::router(engine, net).into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(async {

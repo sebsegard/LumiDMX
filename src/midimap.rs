@@ -42,6 +42,8 @@ pub enum MidiAction {
     ReleaseAll,
     /// GO d'une scène ou d'un chaser (placé sur le premier emplacement libre s'il n'est sur aucun).
     TargetGo { target: Target },
+    /// Lance les playbacks mis en attente dans le Live, et éteint les autres.
+    ArmedGo,
     /// Flash d'une scène ou d'un chaser (tant que la commande est appuyée).
     TargetFlash { target: Target },
     /// Valeur directe d'un ou plusieurs canaux DMX (adresses 1..512), comme les faders de la vue Canaux.

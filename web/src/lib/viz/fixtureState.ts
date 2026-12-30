@@ -88,8 +88,10 @@ export function fixtureInfo(f: FixtureView): FixtureInfo {
   const cmy = chans.some((c) => c.attr === 'cyan' || c.attr === 'magenta' || c.attr === 'yellow');
   const kind = f.kind.toLowerCase();
   let type: FixtureType;
-  // Barre motorisée à faisceaux (type QLC+ « LED Bar (Beams) ») : tilt seul, une rangée de cellules.
-  if (kind.includes('bar') && tilt && !pan) type = 'bar';
+  // Barre (types QLC+ « LED Bar (Beams) » et « LED Bar (Pixels) ») : une rangée de cellules, avec un
+  // moteur de tilt (barre à faisceaux) ou fixe (barre de couleur, posée ou accrochée).
+  const fixedBar = kind.includes('bar') && !moving && mix.length > 0;
+  if (fixedBar || (kind.includes('bar') && tilt && !pan)) type = 'bar';
   else if (moving) type = gobos.length ? 'spot' : 'wash';
   else if (mix.length || cmy || one('colorWheel')) type = 'par';
   else type = kind.includes('dimmer') || chans.length <= 2 ? 'dimmer' : 'par';
@@ -103,9 +105,10 @@ export function fixtureInfo(f: FixtureView): FixtureInfo {
         dimmers: h.filter((p) => chans[p]?.attr === 'dimmer' && !chans[p].fine).map((p) => ({ addr: chans[p].addr, fine: null, caps: chans[p].caps })),
       }))
     : [];
-  // Nombre de cellules d'une barre : ses têtes si elle en a, sinon déduit du nom (« 8x… »), 8 par défaut.
+  // Nombre de cellules d'une barre : ses têtes si elle en a, sinon déduit du nom (« 8x… »), 8 par
+  // défaut. Barre fixe d'une seule couleur : 3 cônes suffisent à dessiner la nappe de lumière.
   const cells = type === 'bar'
-    ? heads.length || Math.min(24, Math.max(2, +(/(\d+)\s*[x×]/i.exec(`${f.model} ${f.name}`)?.[1] ?? 8)))
+    ? heads.length || (fixedBar ? 3 : 0) || Math.min(24, Math.max(2, +(/(\d+)\s*[x×]/i.exec(`${f.model} ${f.name}`)?.[1] ?? 8)))
     : 1;
   return {
     id: f.id,
@@ -131,11 +134,11 @@ export function fixtureInfo(f: FixtureView): FixtureInfo {
     focus: one('focus'),
     iris: one('iris'),
     frost: one('frost'),
-    defBeam: defs[type][0],
-    defLumens: defs[type][1],
+    defBeam: fixedBar ? 30 : defs[type][0],
+    defLumens: fixedBar ? 1500 : defs[type][1],
     cells,
-    // ≈ 10 cm par cellule (pas typique des barres à faisceaux).
-    length: Math.max(0.4, cells * 0.0985),
+    // Barre fixe : 1 m (longueur courante). À faisceaux : ≈ 10 cm par cellule.
+    length: fixedBar ? 1 : Math.max(0.4, cells * 0.0985),
   };
 }
 

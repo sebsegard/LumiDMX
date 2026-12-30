@@ -30,6 +30,7 @@ import { fixtureInfo, visualState, type FixtureInfo } from './fixtureState';
 import { GoboAtlas, GRID } from './gobo';
 import { goboUniform, luxUniforms, mat } from './materials';
 import { buildObject, disposeObject, catalogItem } from './objects';
+import { onShapes, userShape } from './shapes';
 import { BEAM_LAYER, BeamPass, beamMaterial, coneGeometry } from './beam';
 
 export type Sel = { type: 'object' | 'fixture'; id: number };
@@ -180,6 +181,8 @@ export class Stage3D {
   private zonesOn = false;
   private zonesDirty = false;
   private zonesAt = 0;
+  /** Forme de l'utilisateur ajoutée, modifiée ou chargée : le décor concerné est redessiné. */
+  private offShapes = onShapes(() => this.stage && this.setStage(this.stage));
   onZones: ((legend: { id: number; name: string; color: string }[]) => void) | null = null;
   onProbes: ((p: Probe[]) => void) | null = null;
   onSelect: ((s: Sel | null) => void) | null = null;
@@ -378,6 +381,9 @@ export class Stage3D {
    * changé et se contente sinon de replacer les objets.
    */
   setStage(stage: Stage) {
+    // Vue choisie avant l'arrivée du plateau (ouverture de la page) : à recaler sur la vraie scène.
+    const recenter = !this.stage?.objects.length && stage.objects.length > 0 ? this.lastView : null;
+    if (recenter) queueMicrotask(() => this.setView(recenter));
     this.stage = stage;
     this.zonesDirty = true;
     this.buildRoom(stage.room);
@@ -385,7 +391,7 @@ export class Stage3D {
     const seen = new Set<number>();
     for (const o of stage.objects) {
       seen.add(o.id);
-      const sig = `${o.kind}|${o.size.join(',')}|${o.color ?? ''}`;
+      const sig = `${o.kind}|${o.size.join(',')}|${o.color ?? ''}|${userShape(o.kind)?.rev ?? ''}`;
       let n = this.objects.get(o.id);
       if (n && n.sig !== sig) {
         this.objectsGroup.remove(n.root);
@@ -956,16 +962,44 @@ export class Stage3D {
 
   // ---- Vues --------------------------------------------------------------------------
 
-  /** Vues prédéfinies : [position caméra, point visé], calculées d'après la taille de la salle. */
+  /** Dernière vue prédéfinie choisie (null : pas encore). */
+  private lastView: ViewPreset | null = null;
+
+  /**
+   * Emprise de la scène : praticables contigus en partant du fond (des gradins, plus loin, n'en font
+   * pas partie). Sans praticable : une scène de 6 × 4 m contre le mur du fond.
+   */
+  private stageBounds() {
+    const d = this.stage?.room[1] ?? 20;
+    const decks = (this.stage?.objects ?? []).filter((o) => o.kind === 'deck').sort((a, b) => a.pos[2] - a.size[2] / 2 - (b.pos[2] - b.size[2] / 2));
+    if (!decks.length) return { back: -d / 2 + 0.5, front: -d / 2 + 4.5, half: 3, top: 0.8 };
+    const back = decks[0].pos[2] - decks[0].size[2] / 2;
+    const r = { back, front: back, half: 2, top: 0 };
+    for (const o of decks) {
+      if (o.pos[2] - o.size[2] / 2 > r.front + 1.5) break;
+      r.front = Math.max(r.front, o.pos[2] + o.size[2] / 2);
+      r.half = Math.max(r.half, Math.abs(o.pos[0]) + o.size[0] / 2);
+      r.top = Math.max(r.top, o.pos[1] + o.size[1]);
+    }
+    return r;
+  }
+
+  /** Vues prédéfinies : [position caméra, point visé], calées sur la scène, le public et la salle. */
   setView(v: ViewPreset) {
-    const [w, d, h] = this.stage?.room ?? [10, 20, 6];
-    const stageZ = -d / 2 + 2.5;
+    this.lastView = v;
+    const [w, d] = this.stage?.room ?? [10, 20, 6];
+    const { back, front, half, top } = this.stageBounds();
+    const mid = (back + front) / 2;
+    // Public en gradins : regard au-dessus du dernier rang.
+    const crowd = Math.max(0, ...(this.stage?.objects ?? []).filter((o) => o.kind === 'crowd').map((o) => o.pos[1]));
+    // Côtés fermés par des pendrillons : vue de trois quarts devant la scène.
+    const masked = (this.stage?.objects ?? []).some((o) => o.kind === 'curtain');
     const views: Record<ViewPreset, [Vec3, Vec3]> = {
-      public: [[0, 1.7, d / 2 - 1], [0, 2, stageZ]],
-      face: [[0, 2.9, stageZ + 6.5], [0, 2, stageZ]],
+      public: [[0, crowd > 0 ? crowd + 2.4 : 1.7, d / 2 - 1], [0, top + 1.2, mid]],
+      face: [[0, top + 2.1, front + Math.max(4.5, half * 1.1)], [0, top + 1.2, mid]],
       dessus: [[0, Math.max(w, d) * 1.15, 0.01], [0, 0, 0]],
-      scene: [[0, 3, stageZ - 1.2], [0, 1.2, d / 4]],
-      cote: [[w / 2 - 0.4, 3.2, stageZ - 0.5], [-w / 4, 2, stageZ + 0.5]],
+      scene: [[0, top + 2.2, back + 0.8], [0, top + 0.4, d / 4]],
+      cote: masked ? [[Math.min(half + 5, w / 2 - 0.4), top + 5, front + 6], [0, top + 1, mid]] : [[w / 2 - 0.4, 3.2, mid - 0.5], [-w / 4, top + 1.2, mid + 0.5]],
     };
     const [p, t] = views[v];
     this.camera.position.set(...p);
@@ -1101,6 +1135,7 @@ export class Stage3D {
 
   /** Libère tout (boucle, écouteurs, géométries, textures, contexte WebGL) : à appeler au démontage du composant. */
   dispose() {
+    this.offShapes();
     cancelAnimationFrame(this.raf);
     this.resizeObs.disconnect();
     this.renderer.domElement.removeEventListener('pointerdown', this.onDown);

@@ -118,6 +118,9 @@ function patch(m: THREE.MeshStandardMaterial) {
   return m;
 }
 
+/** Matériau d'un modèle importé, rendu sensible aux gobos et à la vue lux comme le reste du décor. */
+export const patched = patch;
+
 const cache = new Map<string, THREE.MeshStandardMaterial>();
 
 /** Matériau partagé (couleur, rugosité, métal) : un seul exemplaire par combinaison, réutilisé par tout le décor. */

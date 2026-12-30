@@ -12,6 +12,8 @@
 // Les types ci-dessous reflètent les structures sérialisées par le moteur
 // (src/engine.rs, enum Event) : noms en camelCase côté JSON.
 
+import { setShapes, type UserShape } from './viz/shapes';
+
 /** Nombre de canaux d'un univers DMX. */
 export const UNIVERSE = 512;
 /** Univers DMX au maximum (8 × 512 canaux). */
@@ -87,7 +89,7 @@ export interface SceneFxView { scene: number; name: string; level: number; adjus
 /** Action déclenchable par une commande MIDI ou une touche clavier (exécutée par le moteur). */
 export type MidiAction =
   | { type: 'playbackLevel' | 'playbackGo' | 'playbackFlash' | 'playbackNext'; index: number }
-  | { type: 'master' | 'blackout' | 'tap' | 'pageNext' | 'pagePrev' | 'fxAllOff' | 'releaseAll' | 'reset' }
+  | { type: 'master' | 'blackout' | 'tap' | 'pageNext' | 'pagePrev' | 'fxAllOff' | 'releaseAll' | 'reset' | 'armedGo' }
   | { type: 'fxToggle' | 'fxLevel'; category: FxCategory; slot: number }
   | { type: 'targetGo' | 'targetFlash' | 'cueBack'; target: Target }
   | { type: 'dmxChannels'; channels: number[] }
@@ -98,7 +100,7 @@ export type QuickKind = 'strobe' | 'magic' | 'blinder';
 /** Preset (palette) : valeurs d'une famille de paramètres par fixture (id → valeur par position). */
 export type PresetKind = 'intensity' | 'color' | 'position' | 'beam';
 export interface Preset { id: number; name: string; kind: PresetKind; values: Record<string, (number | null)[]> }
-export interface QuickButton { groups: number[]; hold: boolean; rate: number; white: boolean }
+export interface QuickButton { groups: number[]; hold: boolean; rate: number; white: boolean; fadeOutMs: number }
 export type QuickConfig = Record<QuickKind, QuickButton>;
 // Timeline : show timecodé (secondes) sur une piste audio optionnelle ; chaque clip
 // joue une scène, un chaser ou un bouton rapide sur une piste (lane) pendant `len`.
@@ -127,6 +129,8 @@ export const dmx = $state({
   levels: new Array<number>(UNIVERSE).fill(0),
   /** Valeurs des canaux avant master (position des faders de la vue Canaux). */
   pre: new Array<number>(UNIVERSE).fill(0),
+  /** Valeurs données par les scènes en cours, avant effets et programmer (adresse absolue). */
+  base: new Array<number>(UNIVERSE).fill(0),
   project: { name: null as string | null, dirty: false },
   projects: [] as ProjectInfo[],
   scenes: [] as SceneSummary[],
@@ -138,6 +142,8 @@ export const dmx = $state({
   /** Effets des scènes jouées par les playbacks (réglables en cours de scène). */
   sceneFx: [] as SceneFxView[],
   live: { rows: 1, cols: 8, faders: true } as LiveLayout,
+  /** Noms des pages Live (chaîne vide ou absente : sans nom). */
+  livePages: [] as string[],
   midi: { page: 0, learning: null as MidiAction | null, inputs: [] as string[], outputs: [] as string[] },
   midiMaps: [] as MidiMap[],
   keyMaps: [] as KeyMap[],
@@ -163,12 +169,14 @@ export const dmx = $state({
   stage: { room: [10, 20, 6], haze: 0.35, objects: [], fixtures: [], nextId: 0 } as Stage,
   /** Masters de groupe différents de 100 % (id de groupe → 0..255). */
   groupMasters: {} as Record<number, number>,
+  /** Playbacks en attente de lancement groupé (emplacements). */
+  armed: [] as number[],
   /** Boutons rapides (Strobe, Magic, Blinder) : réglages et boutons actifs. */
   quick: {
     config: {
-      strobe: { groups: [], hold: true, rate: 10, white: true },
-      magic: { groups: [], hold: false, rate: 10, white: true },
-      blinder: { groups: [], hold: true, rate: 10, white: true },
+      strobe: { groups: [], hold: true, rate: 10, white: true, fadeOutMs: 0 },
+      magic: { groups: [], hold: false, rate: 10, white: true, fadeOutMs: 0 },
+      blinder: { groups: [], hold: true, rate: 10, white: true, fadeOutMs: 0 },
     } as QuickConfig,
     active: [] as QuickKind[],
   },
@@ -178,6 +186,8 @@ export const dmx = $state({
   programmer: {} as Record<string, (number | null)[]>,
   /** Nombre de définitions de fixtures dans la bibliothèque du moteur. */
   libraryCount: 0,
+  /** Formes 3D ajoutées par l'utilisateur. */
+  shapes: [] as UserShape[],
   /** Mode spectacle : les assistants IA (MCP) ne peuvent rien modifier. */
   aiLock: false,
   /** Scène (ou chaser) jouée par le bouton Reset (null : noir). */
@@ -231,6 +241,26 @@ export function wantFrames(): () => void {
   };
 }
 
+/** Script principal cité par une page d'accueil : son nom change à chaque compilation de l'interface. */
+const mainScript = (html: string) => /assets\/index-[\w-]+\.js/.exec(html)?.[0];
+
+/**
+ * Après une coupure, le moteur a pu être remplacé par une version plus récente : la page ouverte
+ * serait l'ancienne interface (éléments inconnus, boutons manquants). Elle se recharge alors seule ;
+ * rien n'est perdu, tout l'état est dans le moteur.
+ */
+async function reloadIfUpdated() {
+  const mine = mainScript(document.documentElement.innerHTML);
+  if (!mine) return; // interface de développement
+  try {
+    const served = mainScript(await (await fetch('/', { cache: 'no-store' })).text());
+    if (served && served !== mine) location.reload();
+  } catch {
+    // Moteur de nouveau injoignable : on vérifiera à la prochaine connexion.
+  }
+}
+let connectedOnce = false;
+
 /**
  * Ouvre la connexion WebSocket vers le moteur (même hôte que la page, chemin /ws)
  * et se reconnecte automatiquement toutes les secondes en cas de coupure.
@@ -241,6 +271,8 @@ export function connect() {
   ws = new WebSocket(`${proto}://${location.host}/ws`);
   ws.onopen = () => {
     dmx.online = true;
+    if (connectedOnce) reloadIfUpdated();
+    connectedOnce = true;
     if (framesWanted > 0) ws!.send(JSON.stringify({ t: 'frames', on: true })); // ré-abonnement après reconnexion
   };
   ws.onclose = () => {
@@ -264,6 +296,8 @@ export function connect() {
         dmx.pre = m.pre;
         if (performance.now() - frame.at > 500) frame.values.set(m.values); // pas de trames : niveaux à 10 Hz
         break;
+      case 'armed': dmx.armed = m.slots; break;
+      case 'base': dmx.base = m.values; break;
       case 'stage': dmx.stage = m.stage; break;
       case 'universes': dmx.universes = m.count; break;
       case 'timelines': dmx.timelines = m.timelines; break;
@@ -288,7 +322,7 @@ export function connect() {
         break;
       case 'sceneFx': dmx.sceneFx = m.list; break;
       case 'beat': dmx.beat = m.n; break;
-      case 'live': dmx.live = m.layout; break;
+      case 'live': dmx.live = m.layout; dmx.livePages = m.pages; break;
       case 'midiState': dmx.midi = { page: m.page, learning: m.learning, inputs: m.inputs, outputs: m.outputs }; break;
       case 'midiMaps': dmx.midiMaps = m.maps; break;
       case 'keyMaps': dmx.keyMaps = m.keys; break;
@@ -316,6 +350,7 @@ export function connect() {
       case 'selection': dmx.selection = m.ids; break;
       case 'programmer': dmx.programmer = m.values; break;
       case 'library': dmx.libraryCount = m.count; break;
+      case 'shapes': dmx.shapes = m.list; setShapes(m.list); break;
       case 'error': showError(m.msg); break;
     }
   };

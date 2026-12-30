@@ -75,6 +75,9 @@ pub enum Event {
     /// ~10 fois par seconde : `values` = valeurs envoyées (après master et blackout),
     /// `pre` = valeurs des canaux avant master (ce qu'affichent les faders de la vue Canaux).
     Levels { values: Vec<u8>, pre: Vec<u8> },
+    /// Valeurs que donnent les scènes en cours (défauts, timeline, playbacks), avant leurs effets et
+    /// avant le programmer : ce que montre l'onglet Programmer pour un canal non réglé à la main.
+    Base { values: Vec<u8> },
     Master { v: u8 },
     Blackout { on: bool },
     Output(OutputStatus),
@@ -90,16 +93,21 @@ pub enum Event {
     /// Valeurs du programmer par fixture et par position de canal (null = non touché).
     Programmer { values: Programmer },
     Library { count: usize },
+    /// Formes 3D de l'utilisateur (types d'éléments ajoutés au plateau).
+    Shapes { list: Vec<crate::shapes::Shape> },
     /// Projet courant (None = sans titre) et modifications non enregistrées.
     Project { name: Option<String>, dirty: bool },
     Projects { list: Vec<ProjectInfo> },
     Scenes { scenes: Vec<SceneSummary> },
     Chasers { chasers: Vec<Chaser> },
     Playbacks { playbacks: Vec<Playback> },
-    Live { layout: LiveLayout },
+    /// Disposition de la vue Live et noms de ses pages.
+    Live { layout: LiveLayout, pages: Vec<String> },
     Folders { folders: Vec<String> },
     /// Niveaux et pas courants des playbacks (~10 fois par seconde, si changement).
     PlaybackState { list: Vec<PbState> },
+    /// Playbacks en attente (emplacements, dans l'ordre où ils ont été choisis).
+    Armed { slots: Vec<usize> },
     /// Effets live en cours et tempo.
     Fx { effects: Vec<Effect>, bpm: f32 },
     /// Effets des scènes jouées par les playbacks (avec leurs réglages temporaires), si changement.
@@ -226,6 +234,16 @@ pub enum Command {
         #[serde(default)]
         with_fx: bool,
     },
+    /// Enregistre l'état joué dans la scène en cours : son contenu, plus ce qui a été changé
+    /// par-dessus (programmer, dimmers de groupe, réglages d'effets, effets live allumés), qui est
+    /// ensuite relâché. `name` donné : crée une nouvelle scène et laisse l'originale intacte.
+    SceneCapture {
+        scene: u32,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        folder: Option<String>,
+    },
     SceneRename { id: u32, name: String },
     SceneDelete { id: u32 },
     /// Charge une scène dans le programmer (pour la modifier) et sélectionne ses fixtures.
@@ -257,11 +275,19 @@ pub enum Command {
     },
     /// Disposition de la page Live (lignes × colonnes, faders ou boutons).
     LiveLayout { rows: u8, cols: u8, faders: bool },
+    /// Nom d'une page Live (`page` à partir de 0 ; nom vide : effacé).
+    LivePageName { page: usize, name: String },
     PlaybackLevel { slot: usize, v: f32 },
     PlaybackToggle { slot: usize },
     PlaybackFlash { slot: usize, on: bool },
     PlaybackNext { slot: usize },
     PlaybackReleaseAll,
+    /// Met un playback en attente ou l'en retire (on absent : bascule) ; rien ne change en sortie.
+    PlaybackArm { slot: usize, on: Option<bool> },
+    /// Vide la liste d'attente.
+    PlaybackArmClear,
+    /// Lance les playbacks en attente et éteint tous les autres ; sans attente, ne fait rien.
+    PlaybackArmedGo,
     /// Démarre un effet sur ces fixtures (par défaut : la sélection).
     FxStart { shape: FxShape, fixtures: Option<Vec<u32>> },
     FxUpdate { id: u32, patch: FxPatch },
@@ -509,11 +535,16 @@ struct State {
     zone_preview: Option<(Vec<u32>, [f32; 2])>,
     /// Boutons rapides actifs (non enregistrés).
     quick_on: Vec<QuickKind>,
+    /// Playbacks en attente de lancement groupé (`PlaybackArmedGo`). Non enregistré.
+    armed: Vec<usize>,
+    /// Relâchement du Blinder : début de son fondu de sortie (None : pas de fondu en cours).
+    blinder_off: Option<Instant>,
     /// Dimmer virtuel des fixtures sans canal dimmer (fixture → 0..255), réglé par le dimmer de
     /// groupe ; absent = 100 %. Non enregistré.
     vdim: HashMap<u32, u8>,
-    /// Fixtures dont le dimmer de groupe MIDI est à 0 (programmer relâché) : leurs effets Beam
-    /// restent éteints. Non enregistré.
+    /// Fixtures dont le dimmer de groupe MIDI est à 0 : tenues éteintes (scènes et effets compris)
+    /// jusqu'à ce que le fader remonte ou qu'une scène qui les allume soit lancée
+    /// (`scene_takes_over`). Le programmer, lui, ne garde pas de valeur. Non enregistré.
     dim_zero: std::collections::HashSet<u32>,
     /// Origine des temps du strobe.
     t0: Instant,
@@ -525,6 +556,9 @@ struct State {
     /// qu'en cas de changement, au plus ~10 fois par seconde.
     levels: Vec<u8>,
     levels_pre: Vec<u8>,
+    /// Valeurs des scènes au dernier calcul (`Event::Base`), et dernières envoyées.
+    base: Vec<u8>,
+    base_sent: Vec<u8>,
     levels_at: Instant,
     /// Nom du projet ouvert (None = sans titre) et modifications non enregistrées.
     project: Option<String>,
@@ -566,6 +600,8 @@ struct McpFile {
 pub struct Engine {
     state: Mutex<State>,
     library: RwLock<Library>,
+    /// Formes 3D de l'utilisateur (`data/shapes/`). Verrou jamais pris en même temps que `state`.
+    shapes: RwLock<Vec<crate::shapes::Shape>>,
     /// Diffusion des événements à tous les clients abonnés (`subscribe`).
     tx: broadcast::Sender<Event>,
     /// Dossier des données (bibliothèque, projets, réglages Art-Net…).
@@ -591,7 +627,7 @@ fn load_library(dir: &Path) -> Library {
     lib
 }
 
-/// Lancement d'une timeline : tout ce qui joue en live passerait par-dessus (playbacks, programmer,
+/// Lancement d'une timeline (et Reset) : tout ce qui joue en live passerait par-dessus (playbacks, programmer,
 /// effets live, boutons rapides, dimmers de groupe à 0) et la masquerait ; on le relâche. Les effets
 /// live sont éteints, pas supprimés. Restent : masters de groupe, grand master, faders bruts (canaux
 /// non patchés : machine à fumée…).
@@ -609,6 +645,7 @@ fn release_live(s: &mut State) -> Vec<Event> {
         s.vdim.clear();
         evs.push(Event::Programmer { values: Programmer::new() });
     }
+    s.blinder_off = None;
     if !s.quick_on.is_empty() {
         s.quick_on.clear();
         evs.push(quick_event(s));
@@ -760,6 +797,10 @@ fn rebuild(st: &mut State, lib: &Library) {
         }
     }
     st.pb.retain(&st.show);
+    {
+        let show = &st.show;
+        st.armed.retain(|slot| show.playbacks.iter().any(|p| p.slot == *slot));
+    }
     let ids = &st.id_map;
     st.fx.retain_fixtures(|id| ids.contains_key(&id));
 }
@@ -803,11 +844,13 @@ fn midi_feedback(st: &mut State) {
             MidiAction::DmxChannels { channels } => {
                 channels.first().filter(|c| (1..=CHANNELS as u16).contains(c)).map(|c| st.raw[*c as usize - 1] / 2)
             }
-            MidiAction::GroupDimmer { group } => group_prog_dimmer(st, *group)
+            MidiAction::GroupDimmer { group } => group_dimmer_level(st, *group)
                 .map(|v| v / 2)
                 .or_else(|| dimmerless(st, *group).first().map(|id| st.vdim.get(id).copied().unwrap_or(255) / 2)),
             MidiAction::GroupMaster { group } => Some(st.group_masters.get(group).copied().unwrap_or(255) / 2),
             MidiAction::Quick { kind } => Some(if st.quick_on.contains(kind) { 127 } else { 0 }),
+            // Voyant allumé tant qu'il y a quelque chose à lancer.
+            MidiAction::ArmedGo => Some(if st.armed.is_empty() { 0 } else { 127 }),
             MidiAction::TimelinePlay => Some(if st.tl.playing { 127 } else { 0 }),
             _ => None,
         };
@@ -892,6 +935,104 @@ fn scene_effects<'a>(st: &'a State, scene: &'a Scene) -> &'a [FxSpec] {
     scene_override(st, scene).map(|v| v.as_slice()).unwrap_or(&scene.effects)
 }
 
+/// Contenu d'une scène en cours augmenté de ce qui joue par-dessus, pour que la scène réenregistrée
+/// donne la même image : (valeurs, effets, presets).
+/// - Programmer : ses valeurs remplacent celles de la scène ; un effet de la scène qu'il masque
+///   entièrement sur une fixture (pan et tilt, couleurs) n'agit plus sur elle.
+/// - Dimmers de groupe : une fixture tenue à 0 est enregistrée éteinte ; un effet Beam prend le
+///   niveau du dimmer qui le plafonne.
+/// - Effets live allumés : ils remplacent les effets de même catégorie sur leurs fixtures.
+fn captured_scene(st: &State, scene: &Scene) -> Result<(Programmer, Vec<FxSpec>, BTreeMap<u32, Vec<u32>>), String> {
+    let mut values = scene.values.clone();
+    let mut effects = scene_effects(st, scene).to_vec();
+    let mut live: Vec<FxSpec> = st.fx.effects.iter().filter(|e| e.on).map(|e| e.spec()).collect();
+    let drop_from = |list: &mut Vec<FxSpec>, id: u32, cats: &[FxCategory]| {
+        for e in list.iter_mut().filter(|e| cats.contains(&e.shape.category())) {
+            e.fixtures.retain(|f| *f != id);
+        }
+    };
+    for r in &st.resolved {
+        let n = r.channels.len();
+        let has_dimmer = r.channels.iter().any(|c| c.attr == Attr::Dimmer);
+        let prog = st.programmer.get(&r.id);
+        let held = |pos: usize| prog.and_then(|v| v.get(pos).copied().flatten()).is_some();
+        if prog.is_some() {
+            let all_held = |ps: Vec<usize>| !ps.is_empty() && ps.into_iter().all(held);
+            let of = |f: &dyn Fn(&show::ResolvedChannel) -> bool| (0..n).filter(|p| f(&r.channels[*p])).collect::<Vec<_>>();
+            if all_held(of(&|c| matches!(c.attr, Attr::Pan | Attr::Tilt) && !c.fine)) {
+                drop_from(&mut effects, r.id, &[FxCategory::Move]);
+            }
+            if all_held(color_targets(r, 255, 255, 255).into_iter().map(|(p, _)| p).collect()) {
+                drop_from(&mut effects, r.id, &[FxCategory::Color]);
+            }
+            if !has_dimmer && all_held(of(&|c| c.master)) {
+                drop_from(&mut effects, r.id, &[FxCategory::Beam]);
+            }
+            let e = values.entry(r.id).or_insert_with(|| vec![None; n]);
+            e.resize(n, None);
+            for (pos, v) in prog.into_iter().flatten().enumerate().filter(|(_, v)| v.is_some()) {
+                e[pos] = *v;
+            }
+        }
+        if st.dim_zero.contains(&r.id) && !(0..n).any(|p| r.channels[p].attr == Attr::Dimmer && held(p)) {
+            let e = values.entry(r.id).or_insert_with(|| vec![None; n]);
+            e.resize(n, None);
+            for pos in (0..n).filter(|p| r.channels[*p].attr == Attr::Dimmer) {
+                e[pos] = Some(0);
+            }
+            drop_from(&mut effects, r.id, &[FxCategory::Beam]);
+            drop_from(&mut live, r.id, &[FxCategory::Beam]);
+        }
+        if let Some(&k) = st.vdim.get(&r.id) {
+            for (_, v) in r.channels.iter().zip(values.get_mut(&r.id).into_iter().flatten()).filter(|(c, _)| c.master) {
+                *v = v.map(|x| (x as u32 * k as u32 / 255) as u8);
+            }
+            if k == 0 {
+                drop_from(&mut effects, r.id, &[FxCategory::Beam, FxCategory::Color]);
+                drop_from(&mut live, r.id, &[FxCategory::Beam, FxCategory::Color]);
+            }
+        }
+    }
+    for l in &live {
+        for id in &l.fixtures {
+            drop_from(&mut effects, *id, &[l.shape.category()]);
+        }
+    }
+    effects.extend(live);
+    effects.retain(|e| !e.fixtures.is_empty());
+    for e in effects.iter_mut().filter(|e| e.shape.category() == FxCategory::Beam) {
+        let cap = |id: &u32| {
+            let r = &st.resolved[*st.id_map.get(id)?];
+            let pos = r.channels.iter().position(|c| c.attr == Attr::Dimmer && !c.fine)?;
+            Some(dim_limit(st, r, pos))
+        };
+        e.params.level *= e.fixtures.iter().map(|id| cap(id).unwrap_or(1.0)).fold(0.0, f32::max);
+    }
+    for cat in [FxCategory::Move, FxCategory::Beam, FxCategory::Color] {
+        if effects.iter().filter(|e| e.shape.category() == cat).count() > 4 {
+            return Err("trop d'effets : 4 au plus par catégorie dans une scène (éteignez-en un)".into());
+        }
+    }
+    // Presets de la scène et du programmer encore intacts dans le résultat.
+    let mut refs: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    for (fid, vals) in &values {
+        let known = scene.refs.get(fid).into_iter().flatten().chain(st.prog_refs.get(fid).into_iter().flat_map(|k| k.values()));
+        for pid in known {
+            let Some(p) = st.show.presets.iter().find(|p| p.id == *pid) else { continue };
+            let intact = st
+                .show
+                .preset_values(p, *fid)
+                .is_some_and(|pv| pv.len() == vals.len() && pv.iter().zip(vals).all(|(a, b)| a.is_none() || a == b));
+            let list = refs.entry(*fid).or_default();
+            if intact && !list.contains(pid) {
+                list.push(*pid);
+            }
+        }
+    }
+    refs.retain(|_, l| !l.is_empty());
+    Ok((values, effects, refs))
+}
+
 /// Tous les événements décrivant le projet : envoyés après ouverture / création d'un projet,
 /// où tout peut avoir changé.
 fn structure_events(st: &State) -> Vec<Event> {
@@ -904,9 +1045,10 @@ fn structure_events(st: &State) -> Vec<Event> {
         Event::Scenes { scenes: st.show.scene_summaries() },
         Event::Chasers { chasers: st.show.chasers.clone() },
         Event::Playbacks { playbacks: st.show.playbacks.clone() },
-        Event::Live { layout: st.show.live },
+        Event::Live { layout: st.show.live, pages: st.show.live_pages.clone() },
         Event::Folders { folders: st.show.folders.clone() },
         Event::PlaybackState { list: st.pb.states() },
+        Event::Armed { slots: st.armed.clone() },
         fx_event(st),
         Event::SceneFx { list: scene_fx_views(st) },
         Event::Stage { stage: st.show.stage.clone() },
@@ -1066,7 +1208,12 @@ fn prog_color(st: &mut State, r8: u8, g8: u8, b8: u8, heads: Option<&[usize]>) {
 /// Zones d'intervention : la course 0..1 de chaque commande pan/tilt est ramenée dans la zone
 /// de la fixture, en dernier, pour que rien (programmer, scène, effet, fader brut) n'en sorte.
 fn apply_zones(resolved: &[Resolved], out: &mut [u8; CHANNELS]) {
-    for r in resolved {
+    for (i, r) in resolved.iter().enumerate() {
+        // Adresse partagée : une seule zone s'applique (la première), la course n'est réduite qu'une fois.
+        let zone = |r: &Resolved| r.pan_range.is_some() || r.tilt_range.is_some();
+        if zone(r) && resolved[..i].iter().any(|o| zone(o) && same_address(o, r)) {
+            continue;
+        }
         for (attr, range) in [(Attr::Pan, r.pan_range), (Attr::Tilt, r.tilt_range)] {
             let Some([lo, hi]) = range else { continue };
             let Some(c) = r.channels.iter().find(|c| c.attr == attr && !c.fine) else { continue };
@@ -1156,12 +1303,76 @@ fn apply_fx(
 struct FxLayer {
     mul: [f32; CHANNELS],
     dim: [bool; CHANNELS],
+    /// Crête (0..255) de l'effet Beam sur ces canaux, hors dimmer du programmer.
+    top: [f32; CHANNELS],
 }
 
 impl FxLayer {
     fn new() -> Self {
-        FxLayer { mul: [1.0; CHANNELS], dim: [false; CHANNELS] }
+        FxLayer { mul: [1.0; CHANNELS], dim: [false; CHANNELS], top: [0.0; CHANNELS] }
     }
+}
+
+/// Lancement (ou nouvelle cue) d'un playback : il prend la main sur ce qu'il pilote. Le programmer
+/// et les dimmers de groupe lâchent les canaux réglés par la scène ou animés par ses effets ; le
+/// reste du programmer est conservé (une scène qui ne fait que bouger des lyres ne les rallume pas,
+/// une couleur posée à la main survit à une scène sans couleur). Renvoie vrai si le programmer a changé.
+fn scene_takes_over(s: &mut State, slot: usize) -> bool {
+    if s.programmer.is_empty() && s.dim_zero.is_empty() && s.vdim.is_empty() {
+        return false;
+    }
+    let Some(p) = s.show.playbacks.iter().find(|p| p.slot == slot) else { return false };
+    let ids: Vec<u32> = match p.target {
+        Target::Scene(id) => vec![id],
+        Target::Chaser(id) => s.show.chasers.iter().find(|c| c.id == id).map(|c| c.steps.clone()).unwrap_or_default(),
+        Target::CueList(id) => {
+            let step = s.pb.step(slot);
+            s.show.cuelists.iter().find(|l| l.id == id).and_then(|l| l.cues.get(step)).map(|c| vec![c.scene]).unwrap_or_default()
+        }
+    };
+    let scenes: Vec<&Scene> = s.show.scenes.iter().filter(|sc| ids.contains(&sc.id)).collect();
+    let mut changed = false;
+    for r in &s.resolved {
+        let mut driven = vec![false; r.channels.len()];
+        for sc in &scenes {
+            for (d, v) in driven.iter_mut().zip(sc.values.get(&r.id).into_iter().flatten()) {
+                *d |= v.is_some();
+            }
+            for e in scene_effects(s, sc).iter().filter(|e| e.on && e.params.level > 0.0 && e.fixtures.contains(&r.id)) {
+                let category = e.shape.category();
+                let colors: Vec<usize> = if category == FxCategory::Color {
+                    color_targets(r, 255, 255, 255).into_iter().map(|(pos, _)| pos).collect()
+                } else {
+                    Vec::new()
+                };
+                for (pos, c) in r.channels.iter().enumerate() {
+                    driven[pos] |= match category {
+                        FxCategory::Move => matches!(c.attr, Attr::Pan | Attr::Tilt),
+                        FxCategory::Beam => c.master,
+                        FxCategory::Color => colors.contains(&pos),
+                    };
+                }
+            }
+        }
+        // Le canal fin suit son canal principal : une valeur 16 bits ne se partage pas.
+        for pos in 0..r.channels.len() {
+            let c = &r.channels[pos];
+            driven[pos] |= c.fine && r.channels.iter().zip(&driven).any(|(o, d)| *d && !o.fine && o.attr == c.attr);
+        }
+        // Intensité pilotée : le dimmer de la fixture ou, sans dimmer, ses couleurs.
+        if r.channels.iter().zip(&driven).any(|(c, d)| *d && c.master) {
+            s.dim_zero.remove(&r.id);
+            s.vdim.remove(&r.id);
+        }
+        if let Some(vals) = s.programmer.get_mut(&r.id) {
+            for (v, _) in vals.iter_mut().zip(&driven).filter(|(v, d)| **d && v.is_some()) {
+                *v = None;
+                changed = true;
+            }
+        }
+    }
+    s.programmer.retain(|_, e| e.iter().any(|x| x.is_some()));
+    changed
 }
 
 /// Plafond d'un effet Beam sur un canal dimmer : le dimmer du programmer s'il est tenu (c'est
@@ -1188,7 +1399,7 @@ fn apply_scene_fx(
     f: &mut [f32; CHANNELS],
     touched: &mut [bool; CHANNELS],
     positioned: &[bool; CHANNELS],
-) -> [bool; CHANNELS] {
+) -> FxLayer {
     let mut layer = FxLayer::new();
     for (sid, lvl) in st.pb.active_scenes(&st.show) {
         let Some(scene) = st.show.scenes.iter().find(|s| s.id == sid) else { continue };
@@ -1207,7 +1418,7 @@ fn apply_scene_fx(
         }
     }
     apply_mul(f, &layer.mul);
-    layer.dim
+    layer
 }
 
 /// Élément d'un effet : une fixture, ou une tête (cellule) d'une fixture à têtes multiples
@@ -1262,10 +1473,14 @@ impl<'a> FxElem<'a> {
 /// (Beam, Couleur).
 fn fx_elements<'a>(st: &'a State, ids: &[u32], cat: FxCategory, order: fx::FxOrder) -> Vec<FxElem<'a>> {
     let units = if order == fx::FxOrder::Group { fx_units(&st.show.groups, ids) } else { HashMap::new() };
-    let mut out = Vec::new();
+    let mut out: Vec<FxElem> = Vec::new();
     for id in ids {
         let Some(&ri) = st.id_map.get(id) else { continue };
         let r = &st.resolved[ri];
+        // Adresse partagée avec un élément déjà pris : même canal, donc un seul pas de l'effet.
+        if out.iter().any(|e| same_address(e.r, r)) {
+            continue;
+        }
         let num = r.fx_pos.map(|v| v as f64);
         let unit = units.get(id).copied().unwrap_or(0) as f64;
         if cat != FxCategory::Move && r.heads.len() > 1 {
@@ -1395,6 +1610,7 @@ fn apply_effect(
                             f[a] = 255.0 * k * dim_limit(st, r, pos);
                             touched[a] = true;
                             layer.dim[a] = true;
+                            layer.top[a] = 255.0 * level;
                         }
                     }
                 }
@@ -1477,11 +1693,43 @@ fn open_up(r: &Resolved, f: &mut [f32; CHANNELS], touched: &mut [bool; CHANNELS]
     }
 }
 
+/// Part restante (1 → 0) du Blinder pendant son fondu de sortie ; None s'il n'y en a pas en cours.
+fn blinder_fade(st: &State, now: Instant) -> Option<f32> {
+    let dur = st.show.quick.blinder.fade_out_ms as f32 / 1000.0;
+    let t = now.saturating_duration_since(st.blinder_off?).as_secs_f32();
+    (t < dur).then(|| 1.0 - t / dur)
+}
+
+/// Blinder en fondu de sortie : du plein feu (`w` = 1) vers ce qui joue dessous (`w` = 0).
+/// Rien d'allumé dessous : seule l'intensité descend, la fixture reste blanche jusqu'au noir.
+/// Sinon tout se mélange ; obturateur et roue de couleurs, qui ne se mélangent pas, passent à la
+/// scène à mi-fondu.
+fn fade_white(r: &Resolved, w: f32, f: &mut [f32; CHANNELS], touched: &mut [bool; CHANNELS]) {
+    let under: Vec<f32> = r.channels.iter().map(|c| f[c.addr]).collect();
+    let dark = r.channels.iter().zip(&under).all(|(c, v)| !c.master || *v < 0.5);
+    full_white(r, f, touched);
+    for (c, u) in r.channels.iter().zip(under) {
+        let white = f[c.addr];
+        f[c.addr] = if c.master || (!dark && !matches!(c.attr, Attr::Shutter | Attr::ColorWheel)) {
+            u + (white - u) * w
+        } else if dark || w >= 0.5 {
+            white
+        } else {
+            u
+        };
+    }
+}
+
 /// Boutons rapides, par-dessus le programmer et les effets : Magic (show automatique calé sur
 /// le tempo), Strobe (éclairs logiciels), Blinder (plein feu blanc). Le dernier l'emporte.
 fn apply_quick(st: &State, f: &mut [f32; CHANNELS], touched: &mut [bool; CHANNELS], now: Instant) {
     for kind in [QuickKind::Magic, QuickKind::Strobe, QuickKind::Blinder] {
         if !quick_active(st, kind) {
+            if let Some(w) = blinder_fade(st, now).filter(|_| kind == QuickKind::Blinder) {
+                for id in quick_targets(st, &st.show.quick.blinder) {
+                    fade_white(&st.resolved[st.id_map[&id]], w, f, touched);
+                }
+            }
             continue;
         }
         let b = st.show.quick.get(kind);
@@ -1642,6 +1890,8 @@ impl Engine {
             group_masters: BTreeMap::new(),
             zone_preview: None,
             quick_on: vec![],
+            armed: vec![],
+            blinder_off: None,
             vdim: HashMap::new(),
             dim_zero: Default::default(),
             t0: Instant::now(),
@@ -1649,6 +1899,8 @@ impl Engine {
             pre: vec![0; CHANNELS],
             levels: vec![0; CHANNELS],
             levels_pre: vec![0; CHANNELS],
+            base: vec![0; CHANNELS],
+            base_sent: vec![],
             levels_at: Instant::now(),
             project,
             dirty,
@@ -1668,6 +1920,7 @@ impl Engine {
             state: Mutex::new(st),
             library: RwLock::new(library),
             tx,
+            shapes: RwLock::new(crate::shapes::load(&data_dir)),
             data_dir,
             frame_subs: Default::default(),
             audio: crate::audio::Player::new(),
@@ -1698,10 +1951,13 @@ impl Engine {
     /// État complet, envoyé à un client qui se connecte.
     pub fn snapshot(&self) -> Vec<Event> {
         let count = self.library.read().unwrap().len();
+        let shapes = self.shapes();
         let s = self.state.lock().unwrap();
         let mut v = vec![
+            Event::Shapes { list: shapes }, // avant le plateau, qui s'y réfère
             Event::Channels { start: 0, values: s.raw[..s.show.universes.0 as usize * UNIVERSE].to_vec() },
             Event::Levels { values: s.levels.clone(), pre: s.levels_pre.clone() },
+            Event::Base { values: s.base[..s.show.universes.0 as usize * UNIVERSE].to_vec() },
             Event::Master { v: s.master },
             Event::Blackout { on: s.blackout },
             Event::Output(s.output.clone()),
@@ -1866,6 +2122,7 @@ impl Engine {
         st.programmer.clear();
         st.selection.clear();
         st.pb.clear();
+        st.armed.clear();
         st.fx.effects.clear();
         st.midi_fb.clear(); // contrôleurs : renvoyer l'état des nouveaux mappings
         st.midi_learn = None;
@@ -2028,7 +2285,8 @@ impl Engine {
                 save = true;
             }
             Command::Select { ids } => {
-                s.selection = ids.into_iter().filter(|i| s.resolved.iter().any(|r| r.id == *i)).collect();
+                let ids: Vec<u32> = ids.into_iter().filter(|i| s.resolved.iter().any(|r| r.id == *i)).collect();
+                s.selection = s.show.with_twins(&ids); // même adresse : réglées ensemble
                 evs.push(Event::Selection { ids: s.selection.clone() });
             }
             Command::ProgAttr { attr, v } => {
@@ -2049,6 +2307,9 @@ impl Engine {
                 if pos >= r.channels.len() {
                     return Err("canal hors fixture".into());
                 }
+                if r.channels[pos].attr == Attr::Dimmer {
+                    s.dim_zero.remove(&fixture);
+                }
                 prog_set(&mut s.programmer, r, pos, v);
                 evs.push(Event::Programmer { values: s.programmer.clone() });
             }
@@ -2066,6 +2327,26 @@ impl Engine {
                 if let Some(sc) = s.show.scenes.iter_mut().find(|x| x.id == sid) {
                     sc.refs = refs.into_iter().filter(|(f, _)| sc.values.contains_key(f)).collect();
                 }
+                s.programmer.clear();
+                s.prog_refs.clear();
+                s.dim_zero.clear();
+                evs.push(Event::Programmer { values: Programmer::new() });
+                save = true;
+            }
+            Command::SceneCapture { scene, name, folder } => {
+                let sc = s.show.scenes.iter().find(|x| x.id == scene).ok_or("scène introuvable")?;
+                let (values, effects, refs) = captured_scene(s, sc)?;
+                let name = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+                let target = name.is_none().then_some(scene);
+                let sid = s.show.scene_record(target, name, values, folder, Some(effects))?;
+                if let Some(sc) = s.show.scenes.iter_mut().find(|x| x.id == sid) {
+                    sc.refs = refs;
+                    // La scène porte maintenant ces niveaux : on relâche ce qui les tenait.
+                    s.vdim.retain(|id, _| !sc.values.contains_key(id));
+                }
+                s.scene_fx.remove(&scene);
+                s.fx.all_off(None);
+                evs.push(fx_event(s));
                 s.programmer.clear();
                 s.prog_refs.clear();
                 s.dim_zero.clear();
@@ -2149,9 +2430,19 @@ impl Engine {
                 s.show.live = LiveLayout { rows, cols, faders }.sanitized();
                 save = true;
             }
+            Command::LivePageName { page, name } => {
+                s.show.live_page_name(page, &name)?;
+                save = true;
+            }
             Command::PlaybackLevel { slot, v } => {
                 if s.show.playbacks.iter().any(|p| p.slot == slot) {
+                    let was = s.pb.is_on(slot);
                     s.pb.set_level(slot, v, Instant::now());
+                    if !was && s.pb.is_on(slot) {
+                        if scene_takes_over(s, slot) {
+                            evs.push(Event::Programmer { values: s.programmer.clone() });
+                        }
+                    }
                 }
             }
             Command::PlaybackToggle { slot } => {
@@ -2162,10 +2453,30 @@ impl Engine {
                     } else {
                         s.pb.toggle(p, Instant::now());
                     }
+                    if s.pb.is_on(slot) {
+                        // Lancé à la main : plus en attente.
+                        if s.armed.contains(&slot) {
+                            s.armed.retain(|x| *x != slot);
+                            evs.push(Event::Armed { slots: s.armed.clone() });
+                        }
+                        if scene_takes_over(s, slot) {
+                            evs.push(Event::Programmer { values: s.programmer.clone() });
+                        }
+                    }
                 }
             }
-            Command::CueGo { slot, cue } => s.pb.cue_go(&s.show, slot, cue, Instant::now()),
-            Command::CueBack { slot } => s.pb.cue_back(&s.show, slot, Instant::now()),
+            Command::CueGo { slot, cue } => {
+                s.pb.cue_go(&s.show, slot, cue, Instant::now());
+                if scene_takes_over(s, slot) {
+                    evs.push(Event::Programmer { values: s.programmer.clone() });
+                }
+            }
+            Command::CueBack { slot } => {
+                s.pb.cue_back(&s.show, slot, Instant::now());
+                if s.pb.is_on(slot) && scene_takes_over(s, slot) {
+                    evs.push(Event::Programmer { values: s.programmer.clone() });
+                }
+            }
             Command::CueListSave { id, name, cues, tracking, wrap, folder } => {
                 s.show.cuelist_save(id, name, cues, tracking, wrap, folder)?;
                 save = true;
@@ -2177,10 +2488,54 @@ impl Engine {
             Command::PlaybackFlash { slot, on } => {
                 if s.show.playbacks.iter().any(|p| p.slot == slot) {
                     s.pb.flash(slot, on, Instant::now());
+                    if on {
+                        if scene_takes_over(s, slot) {
+                            evs.push(Event::Programmer { values: s.programmer.clone() });
+                        }
+                    }
                 }
             }
-            Command::PlaybackNext { slot } => s.pb.next(&s.show, slot, Instant::now()),
+            Command::PlaybackNext { slot } => {
+                s.pb.next(&s.show, slot, Instant::now());
+                // Cue suivante : nouvelle scène. Le pas suivant d'un chaser déjà lancé, lui, ne reprend rien.
+                if s.pb.is_on(slot) && crate::playback::cuelist_of(&s.show, slot).is_some() && scene_takes_over(s, slot) {
+                    evs.push(Event::Programmer { values: s.programmer.clone() });
+                }
+            }
             Command::PlaybackReleaseAll => s.pb.release_all(),
+            Command::PlaybackArm { slot, on } => {
+                if !s.show.playbacks.iter().any(|p| p.slot == slot) {
+                    return Err("emplacement vide".into());
+                }
+                let was = s.armed.contains(&slot);
+                if on.unwrap_or(!was) != was {
+                    if was {
+                        s.armed.retain(|x| *x != slot);
+                    } else {
+                        s.armed.push(slot);
+                    }
+                    evs.push(Event::Armed { slots: s.armed.clone() });
+                }
+            }
+            Command::PlaybackArmClear => {
+                s.armed.clear();
+                evs.push(Event::Armed { slots: vec![] });
+            }
+            Command::PlaybackArmedGo => {
+                let slots = std::mem::take(&mut s.armed);
+                if !slots.is_empty() {
+                    s.pb.switch_to(&s.show, &slots, Instant::now());
+                    let mut changed = false;
+                    for slot in &slots {
+                        changed |= scene_takes_over(s, *slot);
+                    }
+                    if changed {
+                        evs.push(Event::Programmer { values: s.programmer.clone() });
+                    }
+                    evs.push(Event::PlaybackState { list: s.pb.states() });
+                    evs.push(Event::Armed { slots: vec![] });
+                }
+            }
             Command::FxStart { shape, fixtures } => {
                 // Ordre du patch (adresses croissantes) pour un décalage lisible.
                 let wanted = fixtures.unwrap_or_else(|| s.selection.clone());
@@ -2343,8 +2698,8 @@ impl Engine {
                     return Err("groupe inconnu".into());
                 }
                 // Fixtures à dimmer : c'est le dimmer du programmer (même valeur que le fader Intensité,
-                // retour vers le contrôleur). À 0, le programmer relâche le dimmer : les scènes
-                // reprennent la main.
+                // retour vers le contrôleur). À 0, le programmer ne garde pas de valeur mais le groupe
+                // est tenu éteint (`dim_zero`) jusqu'au prochain lancement d'une scène qui l'allume.
                 let members: Vec<u32> = s.show.groups.iter().find(|g| g.id == group).map(|g| g.fixtures.clone()).unwrap_or_default();
                 let v16 = (v as u32 * 65535 / 255) as u16;
                 let mut changed = false;
@@ -2389,15 +2744,22 @@ impl Engine {
                 if on != was {
                     if on {
                         s.quick_on.push(kind);
+                        if kind == QuickKind::Blinder {
+                            s.blinder_off = None;
+                        }
                         s.t0 = Instant::now(); // le strobe démarre par un éclair
                     } else {
                         s.quick_on.retain(|k| *k != kind);
+                        if kind == QuickKind::Blinder && s.show.quick.blinder.fade_out_ms > 0 {
+                            s.blinder_off = Some(Instant::now());
+                        }
                     }
                     evs.push(quick_event(s));
                 }
             }
             Command::QuickSet { kind, mut button } => {
                 button.rate = if button.rate.is_finite() { button.rate.clamp(0.5, 25.0) } else { 10.0 };
+                button.fade_out_ms = button.fade_out_ms.min(10_000);
                 button.groups.retain(|g| s.show.groups.iter().any(|x| x.id == *g));
                 if *s.show.quick.get(kind) != button {
                     *s.show.quick.get_mut(kind) = button;
@@ -2449,6 +2811,8 @@ impl Engine {
             Command::Reset => {
                 // Tout ce qui joue en live (comme au lancement d'une timeline)…
                 evs.extend(release_live(s));
+                s.armed.clear();
+                evs.push(Event::Armed { slots: vec![] });
                 // … plus la timeline et l'enchaînement, la sélection, les faders bruts, les masters.
                 self.audio.pause();
                 self.audio.seek(0.0);
@@ -2866,7 +3230,7 @@ impl Engine {
     /// 3. playbacks actifs (scènes, chasers), par-dessus la timeline ;
     /// 4. effets enregistrés dans les scènes jouées (playbacks et clips de timeline) ;
     /// 5. programmer (priorité sur les canaux qu'il touche, sauf un dimmer déjà animé par un
-    ///    effet Beam de scène, qui en tient compte) ;
+    ///    effet Beam de scène, qui en tient compte), et dimmers de groupe MIDI tenus à 0 ;
     /// 6. effets live (`apply_fx`) ;
     /// 7. boutons rapides (`apply_quick` : Magic, Strobe, Blinder) ;
     /// 8. faders bruts : HTP (le plus haut gagne) sur les intensités, LTP sinon, mais seulement
@@ -2922,7 +3286,23 @@ impl Engine {
                 }
             }
             let mut scratch = [false; CHANNELS];
-            scene_beam_dim = apply_scene_fx(s, &mut f, &mut scratch, &pb_pos);
+            let scenes_only = f;
+            let layer = apply_scene_fx(s, &mut f, &mut scratch, &pb_pos);
+            // Valeurs des scènes pour l'onglet Programmer : stables, un dimmer animé vaut sa crête.
+            for r in &s.resolved {
+                let dark = s.dim_zero.contains(&r.id);
+                for c in &r.channels {
+                    let v = if dark && c.attr == Attr::Dimmer {
+                        0.0
+                    } else if layer.dim[c.addr] {
+                        layer.top[c.addr]
+                    } else {
+                        scenes_only[c.addr]
+                    };
+                    s.base[c.addr] = v.round().clamp(0.0, 255.0) as u8;
+                }
+            }
+            scene_beam_dim = layer.dim;
         }
         for r in &s.resolved {
             let Some(prog) = s.programmer.get(&r.id) else { continue };
@@ -2933,6 +3313,16 @@ impl Engine {
                         f[c.addr] = v as f32;
                     }
                     programmed[c.addr] = true;
+                }
+            }
+        }
+        // Dimmer de groupe MIDI à 0 : il tient les fixtures éteintes, comme toute autre position du
+        // fader tient son niveau (sauf valeur posée depuis dans le programmer).
+        for r in s.resolved.iter().filter(|r| s.dim_zero.contains(&r.id)) {
+            let prog = s.programmer.get(&r.id);
+            for (pos, c) in r.channels.iter().enumerate().filter(|(_, c)| c.attr == Attr::Dimmer) {
+                if prog.and_then(|e| e.get(pos).copied().flatten()).is_none() {
+                    f[c.addr] = 0.0;
                 }
             }
         }
@@ -3067,6 +3457,10 @@ impl Engine {
                 s.levels = buf[..n].to_vec();
                 s.levels_pre = s.pre[..n].to_vec();
                 evs.push(Event::Levels { values: s.levels.clone(), pre: s.levels_pre.clone() });
+            }
+            if s.base_sent[..] != s.base[..n] {
+                s.base_sent = s.base[..n].to_vec();
+                evs.push(Event::Base { values: s.base_sent.clone() });
             }
             let states = s.pb.states();
             if states != s.pb_sent {
@@ -3230,6 +3624,62 @@ impl Engine {
         Ok(parsed.key)
     }
 
+    /// Formes 3D de l'utilisateur.
+    pub fn shapes(&self) -> Vec<crate::shapes::Shape> {
+        self.shapes.read().unwrap().clone()
+    }
+
+    /// Fichier .glb d'une forme (None : forme inconnue ou recette).
+    pub fn shape_model(&self, kind: &str) -> Option<PathBuf> {
+        self.shapes.read().unwrap().iter().find(|s| s.kind == kind && s.model).map(|s| crate::shapes::dir(&self.data_dir).join(format!("{}.glb", s.kind)))
+    }
+
+    /// Ajoute ou remplace une forme : modèle `glb`, sinon recette `parts`.
+    pub fn save_shape(&self, mut shape: crate::shapes::Shape, glb: Option<&[u8]>, replace: bool) -> Result<crate::shapes::Shape, String> {
+        shape.validate()?;
+        match glb {
+            Some(b) => {
+                crate::shapes::check_glb(b)?;
+                shape.parts.clear();
+            }
+            None if shape.parts.is_empty() => return Err("forme vide : au moins une pièce dans « parts »".into()),
+            None => {}
+        }
+        shape.model = glb.is_some();
+        let list = {
+            let mut list = self.shapes.write().unwrap();
+            let old = list.iter().find(|s| s.kind == shape.kind).map(|s| (s.label.clone(), s.rev));
+            if let (Some((label, _)), false) = (&old, replace) {
+                return Err(format!("la forme « {label} » existe déjà"));
+            }
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(1);
+            shape.rev = now.max(old.map_or(0, |o| o.1 + 1));
+            crate::shapes::save(&self.data_dir, &shape, glb)?;
+            list.retain(|s| s.kind != shape.kind);
+            list.push(shape.clone());
+            crate::shapes::sort(&mut list);
+            list.clone()
+        };
+        tracing::info!("forme 3D enregistrée : {} ({})", shape.label, shape.kind);
+        self.emit(Event::Shapes { list });
+        Ok(shape)
+    }
+
+    /// Supprime une forme ; les éléments qui l'utilisent restent sur le plateau, dessinés en boîte.
+    pub fn remove_shape(&self, kind: &str) -> Result<(), String> {
+        let list = {
+            let mut list = self.shapes.write().unwrap();
+            if !list.iter().any(|s| s.kind == kind) {
+                return Err("forme introuvable".into());
+            }
+            crate::shapes::remove(&self.data_dir, kind)?;
+            list.retain(|s| s.kind != kind);
+            list.clone()
+        };
+        self.emit(Event::Shapes { list });
+        Ok(())
+    }
+
     /// Dossier des images de gobos (data/gobos).
     pub fn gobo_dir(&self) -> PathBuf {
         self.data_dir.join("gobos")
@@ -3385,8 +3835,7 @@ fn apply_group_masters(s: &State, out: &mut [u8; CHANNELS]) {
             }
         }
     }
-    for r in &s.resolved {
-        let Some(&k) = factor.get(&r.id) else { continue };
+    for (r, k) in per_address(&s.resolved, |id| factor.get(&id).copied()) {
         for c in r.channels.iter().filter(|c| c.master) {
             out[c.addr] = (out[c.addr] as f32 * k).round() as u8;
         }
@@ -3394,13 +3843,66 @@ fn apply_group_masters(s: &State, out: &mut [u8; CHANNELS]) {
 }
 
 
-/// Dimmer du programmer de la première fixture à dimmer du groupe (0 si non touché) ;
+/// Position du fader « dimmer de groupe » (retour vers un fader motorisé) : le dimmer du programmer
+/// de la première fixture à dimmer s'il est tenu, 0 si le fader tient le groupe éteint, sinon
+/// l'intensité donnée par les scènes en cours (la plus haute du groupe).
 /// None si le groupe n'a aucune fixture à dimmer.
-fn group_prog_dimmer(s: &State, group: u32) -> Option<u8> {
+fn group_dimmer_level(s: &State, group: u32) -> Option<u8> {
     let g = s.show.groups.iter().find(|g| g.id == group)?;
     let r = s.resolved.iter().find(|r| g.fixtures.contains(&r.id) && r.channels.iter().any(|c| c.attr == Attr::Dimmer))?;
     let pos = r.channels.iter().position(|c| c.attr == Attr::Dimmer && !c.fine)?;
-    Some(s.programmer.get(&r.id).and_then(|e| e.get(pos).copied().flatten()).unwrap_or(0))
+    if let Some(v) = s.programmer.get(&r.id).and_then(|e| e.get(pos).copied().flatten()) {
+        return Some(v);
+    }
+    if s.dim_zero.contains(&r.id) {
+        return Some(0);
+    }
+    let top = s
+        .pb
+        .on_targets(&s.show)
+        .into_iter()
+        .map(|(target, step, level)| level * target_dimmer(s, target, step, &g.fixtures))
+        .fold(0.0, f32::max);
+    Some(top.round().clamp(0.0, 255.0) as u8)
+}
+
+/// Intensité (0..255) donnée à des fixtures par une scène, un chaser ou une liste de cues : valeur
+/// stable, sans les fondus ni les battements d'effet, pour ne pas agiter un fader motorisé (un
+/// chaser compte pour le plus haut de ses pas).
+fn target_dimmer(s: &State, target: Target, step: usize, ids: &[u32]) -> f32 {
+    let scene_dimmer = |id: u32| s.show.scenes.iter().find(|sc| sc.id == id).and_then(|sc| scene_dimmer(s, sc, ids));
+    match target {
+        Target::Scene(id) => scene_dimmer(id),
+        Target::Chaser(id) => {
+            let ch = s.show.chasers.iter().find(|c| c.id == id);
+            ch.and_then(|c| c.steps.iter().filter_map(|id| scene_dimmer(*id)).reduce(f32::max))
+        }
+        // Avec suivi, une cue sans intensité garde celle de la précédente.
+        Target::CueList(id) => s.show.cuelists.iter().find(|l| l.id == id).and_then(|l| {
+            let past = if l.tracking { step + 1 } else { 1 };
+            l.cues.iter().take(step + 1).rev().take(past).find_map(|c| scene_dimmer(c.scene))
+        }),
+    }
+    .unwrap_or(0.0)
+}
+
+/// Plus haute intensité (0..255) qu'une scène donne à ces fixtures : crête de l'effet Beam si leur
+/// dimmer est animé, sinon valeur du dimmer. None si elle n'y touche pas.
+fn scene_dimmer(s: &State, scene: &Scene, ids: &[u32]) -> Option<f32> {
+    ids.iter()
+        .filter_map(|id| {
+            let r = &s.resolved[*s.id_map.get(id)?];
+            let pos = r.channels.iter().position(|c| c.attr == Attr::Dimmer && !c.fine)?;
+            let beam = scene_effects(s, scene)
+                .iter()
+                .rev()
+                .find(|e| e.on && e.params.level > 0.0 && e.shape.category() == FxCategory::Beam && e.fixtures.contains(id));
+            match beam {
+                Some(e) => Some(255.0 * e.params.level),
+                None => scene.values.get(id)?.get(pos).copied().flatten().map(|v| v as f32),
+            }
+        })
+        .reduce(f32::max)
 }
 
 /// Fixtures d'un groupe sans canal dimmer (leur intensité passe par les couleurs).
@@ -3413,10 +3915,32 @@ fn dimmerless(s: &State, group: u32) -> Vec<u32> {
         .collect()
 }
 
+/// Fixtures concernées par un réglage qui dose la sortie, une seule fois par adresse : si plusieurs
+/// appareils partagent la même, le réglage le plus bas vaut pour tous (sans se multiplier).
+fn per_address<T: PartialOrd>(resolved: &[Resolved], get: impl Fn(u32) -> Option<T>) -> Vec<(&Resolved, T)> {
+    let mut out: Vec<(&Resolved, T)> = Vec::new();
+    for r in resolved {
+        let Some(v) = get(r.id) else { continue };
+        match out.iter_mut().find(|(o, _)| same_address(o, r)) {
+            Some(o) => {
+                if v < o.1 {
+                    o.1 = v;
+                }
+            }
+            None => out.push((r, v)),
+        }
+    }
+    out
+}
+
+/// Deux fixtures patchées à la même adresse (donc identiques).
+fn same_address(a: &Resolved, b: &Resolved) -> bool {
+    matches!((a.channels.first(), b.channels.first()), (Some(x), Some(y)) if x.addr == y.addr)
+}
+
 /// Dimmer virtuel : les canaux d'intensité soumis au master (couleurs) des fixtures sans dimmer.
 fn apply_vdim(s: &State, out: &mut [u8; CHANNELS]) {
-    for r in &s.resolved {
-        let Some(&v) = s.vdim.get(&r.id) else { continue };
+    for (r, v) in per_address(&s.resolved, |id| s.vdim.get(&id).copied()) {
         for c in r.channels.iter().filter(|c| c.master) {
             out[c.addr] = (out[c.addr] as u32 * v as u32 / 255) as u8;
         }
@@ -3463,6 +3987,7 @@ fn action_commands(s: &mut State, action: &MidiAction, value: u8, press: bool, e
         }
         MidiAction::FxAllOff if press => cmds.push(Command::FxAllOff { category: None }),
         MidiAction::ReleaseAll if press => cmds.push(Command::PlaybackReleaseAll),
+        MidiAction::ArmedGo if press => cmds.push(Command::PlaybackArmedGo),
         MidiAction::TimelinePlay if press => cmds.push(Command::TlToggle),
         MidiAction::TimelineStop if press => cmds.push(Command::TlStop),
         MidiAction::Reset if press => cmds.push(Command::Reset),
@@ -3903,6 +4428,43 @@ mod tests {
         (e, ids[0], ids[1])
     }
 
+    /// Appareils identiques à la même adresse : acceptés, réglés ensemble, dosés une seule fois.
+    #[test]
+    fn shared_address() {
+        let e = engine();
+        let patch = |def: &str, mode: &str, address: u16| {
+            e.apply(Command::PatchAdd { def: def.into(), mode: mode.into(), address: Some(address), count: Some(1), name: None, universe: None })
+        };
+        let par = "generic/led-par-rgb-7ch";
+        for _ in 0..2 {
+            patch(par, "7 canaux", 1).unwrap();
+        }
+        patch(par, "7 canaux", 10).unwrap();
+        // Autre mode, autre modèle ou recouvrement partiel : toujours refusés.
+        assert!(patch(par, "3 canaux (RGB)", 1).is_err());
+        assert!(patch("generic/dimmer", "1 canal", 1).is_err());
+        assert!(patch(par, "7 canaux", 4).is_err());
+        let ids: Vec<u32> = e.state.lock().unwrap().show.fixtures.iter().map(|f| f.id).collect();
+        // En sélectionner un règle les deux.
+        e.apply(Command::Select { ids: vec![ids[0]] }).unwrap();
+        assert_eq!(e.state.lock().unwrap().selection, ids[..2]);
+        e.apply(Command::ProgAttr { attr: Attr::Dimmer, v: 1.0 }).unwrap();
+        // Master de groupe à 50 % : 50 % en sortie, pas 25 %.
+        e.apply(Command::GroupSave { id: None, name: "Tous".into(), fixtures: ids.clone() }).unwrap();
+        let g = e.state.lock().unwrap().show.groups[0].id;
+        e.apply(Command::GroupMaster { group: g, v: 128 }).unwrap();
+        assert_eq!(frame(&e, Instant::now())[0], 128);
+        // Effet : les deux jumeaux comptent pour un seul pas.
+        let s = e.state.lock().unwrap();
+        assert_eq!(fx_elements(&s, &ids, FxCategory::Beam, fx::FxOrder::List).len(), 2);
+        drop(s);
+        // Déplacer un jumeau vers une adresse libre, puis le remettre avec l'autre.
+        let mv = |a: u16| e.apply(Command::PatchUpdate { id: ids[1], name: None, address: Some(a), universe: None, mode: None });
+        mv(30).unwrap();
+        assert!(mv(12).is_err());
+        mv(1).unwrap();
+    }
+
     /// Ambre : vraie LED ambre quand la fixture en a une, mélange RGB sinon.
     #[test]
     fn amber_color() {
@@ -4166,6 +4728,36 @@ mod tests {
         e.apply(Command::Quick { kind: QuickKind::Blinder, on: None }).unwrap(); // bascule : arrêt
         assert_eq!(frame(&e)[par_r], 0);
 
+        // Fondu de sortie du Blinder : du blanc vers ce qui joue dessous (ici noir, puis PAR rouge).
+        let mut b = e.state.lock().unwrap().show.quick.blinder.clone();
+        b.fade_out_ms = 1000;
+        e.apply(Command::QuickSet { kind: QuickKind::Blinder, button: b }).unwrap();
+        let (par_dim, par_g) = (addr(par, Attr::Dimmer).unwrap(), addr(par, Attr::Green).unwrap());
+        let blind = |on: bool| e.apply(Command::Quick { kind: QuickKind::Blinder, on: Some(on) }).unwrap();
+        let after = |ms: u64| {
+            let mut out = [0u8; CHANNELS];
+            let off = e.state.lock().unwrap().blinder_off.unwrap();
+            e.render_at(&mut out, off + Duration::from_millis(ms));
+            (out[par_dim], out[par_r], out[par_g])
+        };
+        blind(true);
+        assert_eq!((frame(&e)[par_dim], e.state.lock().unwrap().blinder_off), (255, None));
+        blind(false);
+        assert_eq!((after(0), after(500), after(1000)), ((255, 255, 255), (128, 255, 255), (0, 0, 0)), "noir dessous");
+        e.apply(Command::Select { ids: vec![par] }).unwrap();
+        e.apply(Command::ProgAttr { attr: Attr::Dimmer, v: 1.0 }).unwrap();
+        e.apply(Command::ProgColor { r: 255, g: 0, b: 0, heads: None }).unwrap();
+        blind(true);
+        blind(false);
+        assert_eq!((after(0), after(500), after(1000)), ((255, 255, 255), (255, 255, 128), (255, 255, 0)), "rouge dessous");
+        // Nouvel appui pendant le fondu : plein feu aussitôt. Lancer une timeline ou Reset coupe le fondu.
+        blind(true);
+        assert_eq!(frame(&e)[par_g], 255);
+        blind(false);
+        e.apply(Command::Reset).unwrap();
+        assert!(e.state.lock().unwrap().blinder_off.is_none());
+        assert_eq!(frame(&e)[par_r], 0);
+
         // Strobe : allumé puis éteint au fil du temps.
         e.apply(Command::Quick { kind: QuickKind::Strobe, on: Some(true) }).unwrap();
         let t0 = e.state.lock().unwrap().t0;
@@ -4377,7 +4969,7 @@ mod tests {
             std::mem::take(&mut s.midi_queue)
         };
         assert!(fb.iter().any(|(d, b)| d == "bcf2000" && b == &vec![0xb0, 81, 64]), "{fb:?}");
-        // À 0 : le programmer relâche le dimmer (une scène reprendrait la main).
+        // À 0 : plus de valeur dans le programmer, mais le groupe reste tenu éteint.
         inject(81, 0);
         assert!(e.state.lock().unwrap().programmer.get(&par).is_none_or(|v| v[0].is_none()));
         // Effet Beam : il reste sous le dimmer de groupe (moitié → 128 au plus ; 0 → éteint).
@@ -4495,6 +5087,372 @@ mod tests {
         assert!(e.state.lock().unwrap().show.playbacks.is_empty());
     }
 
+    /// Dimmer de groupe à 0 pendant une scène : il tient les fixtures éteintes (valeurs fixes et
+    /// effet Beam de la scène) ; lancer une scène qui les allume rend la main à ses valeurs.
+    #[test]
+    fn group_dimmer_zero_holds_during_scene() {
+        let (e, par, lyre) = rig();
+        e.apply(Command::GroupSave { id: None, name: "Tout".into(), fixtures: vec![par, lyre] }).unwrap();
+        let g = e.state.lock().unwrap().show.groups[0].id;
+        let full = scene(&e, vec![par, lyre], vec![Command::ProgAttr { attr: Attr::Dimmer, v: 1.0 }], "Plein");
+        let pan = scene(&e, vec![lyre], vec![Command::ProgAttr { attr: Attr::Pan, v: 1.0 }], "Pan");
+        // Troisième scène : seulement un effet Beam sur le PAR.
+        start_on(&e, FxShape::OnOff, Some(vec![par]));
+        let fx = e.state.lock().unwrap().fx.effects[0].id;
+        e.apply(Command::FxUpdate { id: fx, patch: FxPatch { size: Some(1.0), ..Default::default() } }).unwrap();
+        e.apply(Command::SceneRecord { id: None, name: Some("Beam".into()), folder: None, with_fx: true }).unwrap();
+        e.apply(Command::FxStopAll { category: None }).unwrap();
+        let beam = e.state.lock().unwrap().show.scenes.iter().find(|s| s.name == "Beam").unwrap().id;
+        for (slot, id) in [full, pan, beam].into_iter().enumerate() {
+            e.apply(Command::PlaybackAssign { slot, target: Some(Target::Scene(id)), fade_in_ms: Some(0), fade_out_ms: Some(0), button: None })
+                .unwrap();
+        }
+        let go = |slot: usize| e.apply(Command::PlaybackToggle { slot }).unwrap();
+        let dim = |v: u8| e.apply(Command::GroupDimmer { group: g, v }).unwrap();
+        // Intensité la plus haute sur 1,2 s : (PAR, lyre).
+        let peak = || {
+            let t0 = Instant::now();
+            (0..30).map(|k| frame(&e, t0 + Duration::from_millis(40 * k))).fold((0, 0), |m, o| (m.0.max(o[0]), m.1.max(o[14])))
+        };
+
+        go(0);
+        assert_eq!(peak(), (255, 255));
+        dim(1);
+        assert_eq!(peak(), (1, 1));
+        dim(0);
+        assert_eq!(peak(), (0, 0), "à 0, la scène ne reprend pas la main");
+        // Remonter le fader rallume au niveau du fader.
+        dim(128);
+        assert_eq!(peak(), (128, 128));
+        dim(0);
+        // Une scène qui ne fait que bouger la lyre ne rallume rien ; éteindre une scène non plus.
+        go(1);
+        assert_eq!(peak(), (0, 0));
+        go(1);
+        assert_eq!(peak(), (0, 0));
+        // Relancer la scène : ses vraies valeurs.
+        go(0);
+        dim(0);
+        go(0);
+        assert_eq!(peak(), (255, 255));
+        // Effet Beam d'une scène en cours : tenu à 0 aussi, puis libéré au lancement (PAR seulement).
+        go(0);
+        go(2);
+        assert_eq!(peak().0, 255);
+        dim(0);
+        assert_eq!(peak(), (0, 0));
+        go(2);
+        go(2);
+        assert_eq!(peak().0, 255);
+        assert!(e.state.lock().unwrap().dim_zero.contains(&lyre));
+    }
+
+    /// Une scène lancée écrase le programmer sur les canaux qu'elle pilote, effets compris, et
+    /// seulement ceux-là ; le programmer réglé ensuite reprend la priorité.
+    #[test]
+    fn launched_scene_overrides_programmer() {
+        let (e, par, lyre) = rig();
+        let rouge = scene(
+            &e,
+            vec![par],
+            vec![Command::ProgAttr { attr: Attr::Dimmer, v: 1.0 }, Command::ProgColor { r: 255, g: 0, b: 0, heads: None }],
+            "Rouge",
+        );
+        e.apply(Command::Bpm { bpm: 60.0 }).unwrap();
+        start_on(&e, FxShape::Circle, Some(vec![lyre]));
+        e.apply(Command::SceneRecord { id: None, name: Some("Cercle".into()), folder: None, with_fx: true }).unwrap();
+        e.apply(Command::FxStopAll { category: None }).unwrap();
+        let cercle = e.state.lock().unwrap().show.scenes.iter().find(|s| s.name == "Cercle").unwrap().id;
+        for (slot, id) in [rouge, cercle].into_iter().enumerate() {
+            e.apply(Command::PlaybackAssign { slot, target: Some(Target::Scene(id)), fade_in_ms: Some(0), fade_out_ms: Some(0), button: None })
+                .unwrap();
+        }
+        // Programmer : PAR bleu à 20 %, lyre à 50 % et tournée à fond.
+        e.apply(Command::Select { ids: vec![par] }).unwrap();
+        e.apply(Command::ProgAttr { attr: Attr::Dimmer, v: 0.2 }).unwrap();
+        e.apply(Command::ProgColor { r: 0, g: 0, b: 255, heads: None }).unwrap();
+        e.apply(Command::Select { ids: vec![lyre] }).unwrap();
+        e.apply(Command::ProgAttr { attr: Attr::Dimmer, v: 0.5 }).unwrap();
+        e.apply(Command::ProgAttr { attr: Attr::Pan, v: 1.0 }).unwrap();
+        let o = frame(&e, Instant::now());
+        assert_eq!((o[0], o[1], o[3], o[9]), (51, 0, 255, 255));
+
+        e.apply(Command::PlaybackToggle { slot: 0 }).unwrap();
+        let o = frame(&e, Instant::now());
+        assert_eq!((o[0], o[1], o[3]), (255, 255, 0), "le PAR passe à la scène");
+        assert_eq!((o[9], o[14]), (255, 128), "la lyre, absente de la scène, garde ses réglages");
+        assert!(!e.state.lock().unwrap().programmer.contains_key(&par));
+
+        // Scène qui ne contient qu'un mouvement : elle prend la position, pas l'intensité.
+        e.apply(Command::PlaybackToggle { slot: 1 }).unwrap();
+        let t = Instant::now();
+        let pans: Vec<u8> = (0..20).map(|k| frame(&e, t + Duration::from_millis(100 * k))[9]).collect();
+        assert!(pans.iter().any(|p| *p != pans[0]), "le mouvement se voit : {pans:?}");
+        assert_eq!(frame(&e, Instant::now())[14], 128);
+
+        // Pendant la scène, le programmer garde la priorité ; l'éteindre n'y touche pas.
+        e.apply(Command::Select { ids: vec![par] }).unwrap();
+        e.apply(Command::ProgAttr { attr: Attr::Dimmer, v: 0.2 }).unwrap();
+        assert_eq!(frame(&e, Instant::now())[0], 51);
+        e.apply(Command::PlaybackToggle { slot: 0 }).unwrap();
+        assert_eq!(frame(&e, Instant::now())[0], 51);
+    }
+
+    /// « Enregistrer dans la scène en cours » : la scène garde son contenu, prend ce qui jouait
+    /// par-dessus, et l'image ne change pas une fois le programmer et les effets live relâchés.
+    #[test]
+    fn capture_running_scene() {
+        let (e, par, lyre) = rig();
+        let scenes = || e.state.lock().unwrap().show.scenes.clone();
+        // Scène : PAR rouge pulsé, lyre qui tourne.
+        e.apply(Command::Bpm { bpm: 60.0 }).unwrap();
+        e.apply(Command::Select { ids: vec![par, lyre] }).unwrap();
+        e.apply(Command::ProgAttr { attr: Attr::Dimmer, v: 1.0 }).unwrap();
+        e.apply(Command::ProgColor { r: 255, g: 0, b: 0, heads: None }).unwrap();
+        start_on(&e, FxShape::OnOff, Some(vec![par]));
+        start_on(&e, FxShape::Circle, Some(vec![lyre]));
+        e.apply(Command::SceneRecord { id: None, name: Some("Base".into()), folder: None, with_fx: true }).unwrap();
+        e.apply(Command::FxStopAll { category: None }).unwrap();
+        let sid = scenes()[0].id;
+        e.apply(Command::PlaybackAssign { slot: 0, target: Some(Target::Scene(sid)), fade_in_ms: Some(0), fade_out_ms: Some(0), button: None })
+            .unwrap();
+        e.apply(Command::PlaybackToggle { slot: 0 }).unwrap();
+
+        // Par-dessus : PAR en bleu à 50 %, réglage du cercle, lyre tenue à 0.
+        e.apply(Command::Select { ids: vec![par] }).unwrap();
+        e.apply(Command::ProgAttr { attr: Attr::Dimmer, v: 0.5 }).unwrap();
+        e.apply(Command::ProgColor { r: 0, g: 0, b: 255, heads: None }).unwrap();
+        let circle = scenes()[0].effects.iter().position(|x| x.shape == FxShape::Circle).unwrap();
+        e.apply(Command::SceneFxAdjust { scene: sid, index: circle, patch: FxPatch { size: Some(0.1), ..Default::default() } }).unwrap();
+        e.apply(Command::GroupSave { id: None, name: "L".into(), fixtures: vec![lyre] }).unwrap();
+        let g = e.state.lock().unwrap().show.groups[0].id;
+        e.apply(Command::GroupDimmer { group: g, v: 0 }).unwrap();
+        // Crêtes sur un cycle : dimmer, rouge et bleu du PAR, dimmer de la lyre.
+        let look = || {
+            let t0 = Instant::now();
+            (0..50).map(|k| frame(&e, t0 + Duration::from_millis(50 * k))).fold([0u8; 4], |m, o| {
+                [m[0].max(o[0]), m[1].max(o[1]), m[2].max(o[3]), m[3].max(o[14])]
+            })
+        };
+        let before = look();
+        assert_eq!(before, [128, 0, 255, 0]);
+
+        // Copie sous un autre nom : l'originale ne bouge pas.
+        let original = scenes()[0].clone();
+        let (prog, zero, adjusted) = {
+            let s = e.state.lock().unwrap();
+            (s.programmer.clone(), s.dim_zero.clone(), s.scene_fx.clone())
+        };
+        e.apply(Command::SceneCapture { scene: sid, name: Some("Copie".into()), folder: None }).unwrap();
+        assert_eq!(scenes().len(), 2);
+        assert_eq!((&scenes()[0].values, &scenes()[0].effects), (&original.values, &original.effects));
+        {
+            let mut s = e.state.lock().unwrap();
+            (s.programmer, s.dim_zero, s.scene_fx) = (prog, zero, adjusted);
+        }
+
+        // Dans la scène : même image, sans rien par-dessus.
+        e.apply(Command::SceneCapture { scene: sid, name: None, folder: None }).unwrap();
+        {
+            let s = e.state.lock().unwrap();
+            assert!(s.programmer.is_empty() && s.dim_zero.is_empty() && s.scene_fx.is_empty() && s.dirty);
+            assert_eq!(s.show.scenes.len(), 2);
+            let sc = &s.show.scenes[0];
+            assert_eq!(sc.name, "Base");
+            assert!((sc.effects.iter().find(|x| x.shape == FxShape::Circle).unwrap().params.size - 0.1).abs() < 1e-6);
+            assert_eq!(sc.effects.len(), 2);
+            assert_eq!((&s.show.scenes[1].values, &s.show.scenes[1].effects), (&sc.values, &sc.effects));
+        }
+        assert_eq!(look(), before);
+
+        // Un effet live remplace celui de la scène sur ses fixtures, puis s'éteint.
+        start_on(&e, FxShape::Strobe, Some(vec![par]));
+        e.apply(Command::SceneCapture { scene: sid, name: None, folder: None }).unwrap();
+        let shapes: Vec<FxShape> = scenes()[0].effects.iter().map(|x| x.shape).collect();
+        assert_eq!(shapes, [FxShape::Circle, FxShape::Strobe]);
+        assert!(e.state.lock().unwrap().fx.effects.iter().all(|x| !x.on));
+        assert!(e.apply(Command::SceneCapture { scene: 9999, name: None, folder: None }).is_err());
+    }
+
+    /// Valeurs des scènes montrées par le Programmer : stables sous un effet, indépendantes du
+    /// programmer, et à 0 pour un groupe tenu éteint.
+    #[test]
+    fn scene_base_values() {
+        let (e, par, lyre) = rig();
+        e.apply(Command::Bpm { bpm: 60.0 }).unwrap();
+        e.apply(Command::Select { ids: vec![par, lyre] }).unwrap();
+        e.apply(Command::ProgColor { r: 255, g: 0, b: 0, heads: None }).unwrap();
+        e.apply(Command::ProgAttr { attr: Attr::Pan, v: 1.0 }).unwrap();
+        start_on(&e, FxShape::OnOff, Some(vec![par]));
+        let fx = e.state.lock().unwrap().fx.effects[0].id;
+        e.apply(Command::FxUpdate { id: fx, patch: FxPatch { size: Some(1.0), level: Some(0.8), ..Default::default() } }).unwrap();
+        start_on(&e, FxShape::Circle, Some(vec![lyre]));
+        e.apply(Command::SceneRecord { id: None, name: Some("S".into()), folder: None, with_fx: true }).unwrap();
+        e.apply(Command::FxStopAll { category: None }).unwrap();
+        let sid = e.state.lock().unwrap().show.scenes[0].id;
+        let target = Some(Target::Scene(sid));
+        e.apply(Command::PlaybackAssign { slot: 0, target, fade_in_ms: Some(0), fade_out_ms: Some(0), button: None }).unwrap();
+        // Dimmer et rouge du PAR, pan de la lyre, sur un cycle d'effet.
+        let base = || -> Vec<(u8, u8, u8)> {
+            let t = Instant::now();
+            let mut v: Vec<_> = (0..30)
+                .map(|k| {
+                    frame(&e, t + Duration::from_millis(100 * k));
+                    let s = e.state.lock().unwrap();
+                    (s.base[0], s.base[1], s.base[9])
+                })
+                .collect();
+            v.dedup();
+            v
+        };
+        assert_eq!(base(), [(0, 0, 128)], "au repos : valeurs par défaut");
+        e.apply(Command::PlaybackToggle { slot: 0 }).unwrap();
+        assert_eq!(base(), [(204, 255, 255)], "scène : crête de l'effet, sans battement");
+        e.apply(Command::ProgColor { r: 0, g: 0, b: 255, heads: None }).unwrap();
+        assert_eq!(base(), [(204, 255, 255)], "le programmer n'y change rien");
+        e.apply(Command::GroupSave { id: None, name: "P".into(), fixtures: vec![par] }).unwrap();
+        let group = e.state.lock().unwrap().show.groups[0].id;
+        e.apply(Command::GroupDimmer { group, v: 0 }).unwrap();
+        assert_eq!(base(), [(0, 255, 255)]);
+    }
+
+    /// Sans rien qui la pilote, une lyre se tient au centre de sa course, zone comprise.
+    #[test]
+    fn moving_head_rests_at_center() {
+        let (e, _, lyre) = rig();
+        let pos = |e: &Engine| { let o = frame(e, Instant::now()); (o[9], o[11]) };
+        assert_eq!(pos(&e), (128, 128));
+        e.apply(Command::PatchZone { ids: vec![lyre], pan: Some([0.4, 0.6]), tilt: Some([0.0, 0.5]) }).unwrap();
+        let (pan, tilt) = pos(&e);
+        assert!((127..=128).contains(&pan) && (63..=64).contains(&tilt), "centre de la zone : {pan}, {tilt}");
+        // Une position à 0 demandée reste possible.
+        e.apply(Command::Select { ids: vec![lyre] }).unwrap();
+        e.apply(Command::ProgAttr { attr: Attr::Tilt, v: 0.0 }).unwrap();
+        assert_eq!(pos(&e).1, 0);
+    }
+
+    /// Retour vers un fader motorisé réglé sur un dimmer de groupe : il suit l'intensité de la scène
+    /// lancée, sauf si le fader tient lui-même une valeur.
+    #[test]
+    fn group_dimmer_feedback_follows_scenes() {
+        let (e, par, lyre) = rig();
+        e.apply(Command::GroupSave { id: None, name: "Tout".into(), fixtures: vec![par, lyre] }).unwrap();
+        let group = e.state.lock().unwrap().show.groups[0].id;
+        let half = scene(&e, vec![par, lyre], vec![Command::ProgAttr { attr: Attr::Dimmer, v: 0.5 }], "Moitié");
+        let full = scene(&e, vec![lyre], vec![Command::ProgAttr { attr: Attr::Dimmer, v: 1.0 }], "Lyre seule");
+        start_on(&e, FxShape::OnOff, Some(vec![par]));
+        let fx = e.state.lock().unwrap().fx.effects[0].id;
+        e.apply(Command::FxUpdate { id: fx, patch: FxPatch { level: Some(0.8), ..Default::default() } }).unwrap();
+        e.apply(Command::SceneRecord { id: None, name: Some("Beam".into()), folder: None, with_fx: true }).unwrap();
+        e.apply(Command::FxStopAll { category: None }).unwrap();
+        let beam = e.state.lock().unwrap().show.scenes.iter().find(|s| s.name == "Beam").unwrap().id;
+        e.apply(Command::ChaserSave { id: None, name: "C".into(), steps: vec![half, full], hold_ms: 100, fade_ms: 0, mode: ChaserMode::Loop, folder: None })
+            .unwrap();
+        let chaser = e.state.lock().unwrap().show.chasers[0].id;
+        let targets = [Target::Scene(half), Target::Scene(full), Target::Scene(beam), Target::Chaser(chaser)];
+        for (slot, target) in targets.into_iter().enumerate() {
+            e.apply(Command::PlaybackAssign { slot, target: Some(target), fade_in_ms: Some(2000), fade_out_ms: Some(0), button: None }).unwrap();
+        }
+        e.apply(Command::MidiMapAdd {
+            device: "bcf2000".into(), kind: MsgKind::Cc, channel: 0, number: 81, action: MidiAction::GroupDimmer { group },
+        })
+        .unwrap();
+        let go = |slot: usize| e.apply(Command::PlaybackToggle { slot }).unwrap();
+        let fader = |v: u8| e.apply(Command::MidiInject { device: "bcf2000".into(), data: vec![0xb0, 81, v] }).unwrap();
+        // Valeurs envoyées au fader depuis le dernier appel.
+        let sent = || -> Vec<u8> {
+            let mut s = e.state.lock().unwrap();
+            midi_feedback(&mut s);
+            std::mem::take(&mut s.midi_queue).into_iter().filter(|(_, b)| b[..2] == [0xb0, 81]).map(|(_, b)| b[2]).collect()
+        };
+
+        assert_eq!(sent(), [0], "rien ne joue");
+        go(0);
+        assert_eq!(sent(), [64], "niveau visé, sans attendre le fondu");
+        assert!(sent().is_empty(), "rien de neuf : pas de message");
+        go(1);
+        assert_eq!(sent(), [127], "la plus haute du groupe");
+        go(1);
+        go(0);
+        assert_eq!(sent(), [0], "scènes éteintes");
+        go(2);
+        assert_eq!(sent(), [102], "crête de l'effet Beam");
+        go(2);
+        go(3);
+        assert_eq!(sent(), [127], "chaser : le plus haut des pas");
+        go(3);
+        // Le fader tient le groupe : pas d'écho ; une nouvelle scène reprend la main et le déplace.
+        go(0);
+        sent();
+        fader(30);
+        assert!(sent().is_empty());
+        go(0);
+        assert!(sent().is_empty(), "éteindre une scène ne rend rien");
+        go(0);
+        assert_eq!(sent(), [64]);
+        go(0);
+        // À 0 pendant la scène il y reste ; relancer la scène le fait remonter.
+        go(0);
+        fader(0);
+        assert!(sent().is_empty());
+        go(0);
+        go(0);
+        assert_eq!(sent(), [64]);
+    }
+
+    /// Playbacks en attente : rien ne bouge avant le lancement, qui remplace tout ce qui jouait.
+    #[test]
+    fn armed_playbacks() {
+        let (e, par, lyre) = rig();
+        let dim = |id: u32, v: f64, name: &str| scene(&e, vec![id], vec![Command::ProgAttr { attr: Attr::Dimmer, v }], name);
+        let ids = [dim(par, 1.0, "A"), dim(par, 0.5, "B"), dim(lyre, 1.0, "C")];
+        for (slot, id) in ids.into_iter().enumerate() {
+            e.apply(Command::PlaybackAssign { slot, target: Some(Target::Scene(id)), fade_in_ms: Some(0), fade_out_ms: Some(1000), button: None })
+                .unwrap();
+        }
+        let arm = |slot: usize| e.apply(Command::PlaybackArm { slot, on: None });
+        let armed = || e.state.lock().unwrap().armed.clone();
+        let on = || (0..3).map(|k| e.state.lock().unwrap().pb.is_on(k)).collect::<Vec<_>>();
+        let look = |ms: u64| {
+            let o = frame(&e, Instant::now() + Duration::from_millis(ms));
+            (o[0], o[14])
+        };
+        let action = MidiAction::ArmedGo;
+        e.apply(Command::KeyMapAdd { key: "G".into(), action }).unwrap();
+
+        e.apply(Command::PlaybackToggle { slot: 0 }).unwrap();
+        // Rien en attente : la touche n'éteint pas ce qui joue.
+        e.key_press("G", true);
+        e.key_press("G", false);
+        assert_eq!(on(), [true, false, false]);
+        assert!(arm(9).is_err(), "emplacement vide");
+        // Deux scènes en attente : la sortie ne change pas ; un second clic retire de l'attente.
+        for slot in [1, 2, 0, 0] {
+            arm(slot).unwrap();
+        }
+        assert_eq!((armed(), look(0)), (vec![1, 2], (255, 0)));
+        // Lancement : la scène A s'éteint (fondu d'une seconde), B et C s'allument.
+        e.key_press("G", true);
+        assert_eq!((armed(), on()), (vec![], vec![false, true, true]));
+        let mid = look(400);
+        assert!((140..170).contains(&mid.0) && mid.1 == 255, "A en fondu de sortie : {mid:?}");
+        assert_eq!(look(1100), (128, 255));
+        // Déjà allumée et en attente : elle reste, les autres s'éteignent.
+        arm(1).unwrap();
+        e.apply(Command::PlaybackArmedGo).unwrap();
+        assert_eq!(on(), [false, true, false]);
+        // Lancée à la main, ou retirée de son emplacement : plus en attente.
+        arm(0).unwrap();
+        arm(2).unwrap();
+        e.apply(Command::PlaybackToggle { slot: 0 }).unwrap();
+        assert_eq!(armed(), [2]);
+        e.apply(Command::SceneDelete { id: ids[2] }).unwrap();
+        assert!(armed().is_empty());
+        arm(1).unwrap();
+        e.apply(Command::PlaybackArmClear).unwrap();
+        assert!(armed().is_empty());
+    }
+
     /// Zones pan / tilt : course ramenée dans la zone, aperçu de limite.
     #[test]
     fn position_zone() {
@@ -4556,7 +5514,7 @@ mod tests {
 
         let t = Instant::now();
         let pans = |e: &Engine| -> Vec<u8> { (0..40).map(|k| frame(e, t + Duration::from_millis(100 * k))[9]).collect() };
-        assert!(pans(&e).iter().all(|&p| p == 0), "playback à 0 : pas d'effet");
+        assert!(pans(&e).iter().all(|&p| p == 128), "playback à 0 : pas d'effet, lyre au centre");
         e.apply(Command::PlaybackLevel { slot: 0, v: 1.0 }).unwrap();
         let p = pans(&e);
         let (lo, hi) = (*p.iter().min().unwrap(), *p.iter().max().unwrap());

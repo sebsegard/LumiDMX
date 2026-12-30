@@ -11,7 +11,8 @@
   import Fader from './Fader.svelte';
   import XYPad from './XYPad.svelte';
   import { dmx, cmd, live, fmtAddr, type FixtureView } from './dmx.svelte';
-  import { has, prog, value, value16, previewColor, capAt, DEDICATED, ATTR_LABEL } from './fixtures';
+  import { has, shown, fromScene, value, value16, previewColor, capAt, DEDICATED, ATTR_LABEL } from './fixtures';
+  import SaveCurrent from './SaveCurrent.svelte';
   import { recordScene, nothingToRecord, groupActive, toggleGroup } from './shows';
   import ColorWheel from './ColorWheel.svelte';
   import ZoneEditor from './ZoneEditor.svelte';
@@ -38,14 +39,14 @@
   $effect(() => {
     if (!cellF) cells = null;
   });
-  /** Couleur d'une cellule de la première fixture à cellules (programmer, sinon noir). */
+  /** Couleur d'une cellule de la première fixture à cellules (programmer, sinon scène en cours). */
   function cellRgb(k: number): [number, number, number] {
     const f = cellF;
     const h = f?.heads?.[k];
     if (!f || !h) return [0, 0, 0];
     const at = (a: string) => {
       const p = h.find((p) => f.channels[p]?.attr === a);
-      return p === undefined ? 0 : (prog(f, p) ?? 0);
+      return p === undefined ? 0 : shown(f, p);
     };
     const w = at('white');
     return [at('red'), at('green'), at('blue')].map((v) => Math.min(255, v + w)) as [number, number, number];
@@ -69,7 +70,7 @@
     cells = pick && pick.length ? pick : null;
   }
 
-  // Couleur affichée (roue, faders RVB) : relue du programmer, CMY inversé en RGB.
+  // Couleur affichée (roue, faders RVB) : relue du programmer (ou de la scène), CMY inversé en RGB.
   let rgb = $derived.by(() => {
     if (cellF && cells) return cellRgb(cells[0]);
     if (!rgbF) return [0, 0, 0];
@@ -110,8 +111,8 @@
     if (!f) return [];
     return f.channels
       .map((c, p) => {
-        const v = prog(f, p);
-        return { c, p, v, cap: capAt(c, v ?? 0) };
+        const v = shown(f, p);
+        return { c, p, v, cap: capAt(c, v) };
       })
       .filter(({ c }) => !c.fine && !DEDICATED.has(c.attr));
   });
@@ -122,6 +123,10 @@
     }
   }
 </script>
+
+{#snippet src(on: boolean)}
+  {#if on}<span class="src" title="Valeur donnée par la scène en cours ; elle passe au programmer dès que vous la réglez">scène</span>{/if}
+{/snippet}
 
 <div class="prog">
   <section class="pick">
@@ -138,8 +143,9 @@
       <button disabled={dmx.selection.length === 0} onclick={saveGroup}>+ Groupe</button>
       <span class="spacer"></span>
       <button class="rec" disabled={nothingToRecord()} onclick={() => recordScene()} title="Enregistre le programmer (et, si vous le souhaitez, les effets allumés) dans une nouvelle scène, puis vide le programmer">
-        ● Enregistrer scène
+        ● Nouvelle scène
       </button>
+      <SaveCurrent />
       <button class="danger" onclick={() => cmd({ t: 'progClear' })}>Effacer le programmer</button>
     </div>
     {#if dmx.patch.length === 0}
@@ -160,7 +166,7 @@
     <section class="panels">
       {#if dimF}
         <div class="panel narrow">
-          <h3>Intensité</h3>
+          <h3>Intensité {@render src(fromScene(dimF, ['dimmer']))}</h3>
           <PresetBar kind="intensity" />
           <div class="fh">
             <Fader
@@ -179,7 +185,7 @@
 
       {#if colorF}
         <div class="panel">
-          <h3>Couleur{cells ? ` · cellule${cells.length > 1 ? 's' : ''} ${cells.map((k) => k + 1).join(', ')}` : ''}</h3>
+          <h3>Couleur{cells ? ` · cellule${cells.length > 1 ? 's' : ''} ${cells.map((k) => k + 1).join(', ')}` : ''} {@render src(fromScene(colorF, ['red', 'cyan', 'colorWheel']))}</h3>
           <PresetBar kind="color" />
           {#if cellF}
             <div class="cells">
@@ -244,7 +250,7 @@
 
       {#if posF}
         <div class="panel">
-          <h3>Position</h3>
+          <h3>Position {@render src(fromScene(posF, ['pan', 'tilt']))}</h3>
           <PresetBar kind="position" />
           {#if zoneEdit}
             <ZoneEditor
@@ -299,7 +305,7 @@
             {#each others as { c, p, v, cap } (p)}
               <div class="other">
                 <div class="fh small">
-                  <Fader value={v ?? 0} label={c.name} sub={ATTR_LABEL[c.attr]} onchange={(nv) => setOther(p, nv)} />
+                  <Fader value={v} label={c.name} sub={ATTR_LABEL[c.attr]} onchange={(nv) => setOther(p, nv)} />
                 </div>
                 {#if c.caps.some((k) => k.image)}
                   <div class="gobos">
@@ -357,6 +363,14 @@
   }
   .spacer {
     flex: 1;
+  }
+  .src {
+    font: 600 10px/1 var(--mono);
+    color: var(--accent);
+    border: 1px solid var(--accent);
+    border-radius: 4px;
+    padding: 1px 4px;
+    margin-left: 4px;
   }
   .rgbd summary {
     font-size: 12px;

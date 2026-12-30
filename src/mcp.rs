@@ -37,9 +37,14 @@ montre un modèle proche à imiter. Ne rien inventer qui ne soit pas dans la not
 - Configurer le matériel : search_fixtures puis patch_fixtures (demander le mode DMX réglé sur les appareils et \
 donner ensuite les adresses à régler), save_group, set_zone pour les têtes mobiles, puis save_position pour les \
 positions utiles (« public »…), vérifiées avec l'utilisateur par preview.\n\
+- Plan de feu fourni par l'utilisateur : lire get_guide plan ; relever un tableau et le faire valider, patcher aux adresses \
+du plan (patch_fixtures, addresses), puis construire la vue 3D : set_stage (salle, scène, ponts) et place_fixtures. \
+Toujours dire ce qui est supposé (hauteurs, modes, sens).\n\
 - Composer : save_scene décrit des looks génériques (cible = groupe, fixture, rôle ou « tout » ; dimmer, couleur, cellules, \
 position, gobo, prisme, obturateur, zoom) que LumiDMX traduit pour chaque appareil ; les capacités absentes sont signalées \
 dans « warnings ». Ranger les scènes d'un morceau dans un dossier (ex. « TimeLine/Titre »).\n\
+- Scènes à jouer en direct : après les avoir créées, proposer de les poser sur les boutons de la vue Live avec set_live \
+(une page par morceau ou partie, nommée par page_names), fondus compris.\n\
 - Timeline : save_timeline (musique, tempo repris de l'analyse), puis set_clips avec des dates en mesures et temps \
 (« 13.1 » = mesure 13, temps 1). Piste 0 = prioritaire (couleurs, positions) ; un fond sur une piste haute, les accents sur la piste 0.\n\
 - Vérifier : dry_run: true sur les outils qui modifient pour voir le résultat sans rien changer ; get_scene, get_timeline, \
@@ -65,7 +70,7 @@ fn tools() -> Value {
           "description": "Matériel de l'utilisateur : fixtures (nom, modèle, adresse, rôle proposé, capacités en clair : couleurs, roue, gobos, prisme, pan/tilt et zone de sécurité, cellules), groupes et rôles qu'ils contiennent. À appeler en premier : chaque patch est différent.",
           "inputSchema": none, "annotations": ro },
         { "name": "get_show", "title": "Contenu du projet",
-          "description": "Contenu du projet : dossiers, scènes, chasers, timelines (musique, durée, tempo, premier temps, nombre de mesures et de clips) et enchaînement.",
+          "description": "Contenu du projet : dossiers, scènes, chasers, timelines (musique, durée, tempo, premier temps, nombre de mesures et de clips), enchaînement, et grille de boutons Live (disposition, page / ligne / colonne de chaque bouton occupé).",
           "inputSchema": none, "annotations": ro },
         { "name": "list_audio", "title": "Musiques",
           "description": "Fichiers audio du projet (mp3, wav, flac), utilisables par les timelines et par analyze_audio.",
@@ -85,8 +90,8 @@ fn tools() -> Value {
           },
           "annotations": ro },
         { "name": "get_guide", "title": "Guide",
-          "description": "Guides de LumiDMX : « style » (composer un show selon le genre, en rôles), « effets » (formes, réglages, valeurs de départ), « fixtures » (écrire une définition à partir d'une notice). Lire le guide utile avant de composer ou de créer une fixture.",
-          "inputSchema": { "type": "object", "properties": { "topic": { "type": "string", "enum": ["style", "effets", "fixtures"] } }, "required": ["topic"] },
+          "description": "Guides de LumiDMX : « style » (composer un show selon le genre, en rôles), « effets » (formes, réglages, valeurs de départ), « fixtures » (écrire une définition à partir d'une notice), « plan » (du plan de feu au patch et à la vue 3D). Lire le guide utile avant de composer ou de créer une fixture.",
+          "inputSchema": { "type": "object", "properties": { "topic": { "type": "string", "enum": ["style", "effets", "fixtures", "plan"] } }, "required": ["topic"] },
           "annotations": ro.clone() },
         { "name": "get_scene", "title": "Contenu d'une scène",
           "description": "Contenu lisible d'une scène : fixtures regroupées par réglages identiques (dimmer, couleur, cellules, position, gobo, prisme, obturateur…) et effets.",
@@ -169,6 +174,29 @@ fn tools() -> Value {
                   "required": ["scene"] } },
               "dry_run": dry() }, "required": ["name", "cues"] },
           "annotations": write(false, true) },
+        { "name": "set_live", "title": "Grille Live",
+          "description": "Pose des scènes, chasers ou listes de cues sur les boutons de la vue Live (8 pages de lignes × colonnes, comptées à partir de 1), avec leurs fondus, règle la disposition de la grille et nomme les pages. Seuls les boutons cités changent. Un bouton occupé par autre chose est refusé sans overwrite. Regarder d'abord la grille actuelle (get_show, « live »). Ranger par page (un morceau, un groupe ou une partie du spectacle) et par ligne, dans l'ordre d'utilisation.",
+          "inputSchema": { "type": "object", "properties": {
+              "rows": { "type": "integer", "minimum": 1, "maximum": 8, "description": "Lignes par page (absent : inchangé). Les boutons déjà posés gardent leur page, leur ligne et leur colonne." },
+              "cols": { "type": "integer", "minimum": 2, "maximum": 16, "description": "Colonnes par page (absent : inchangé)." },
+              "faders": { "type": "boolean", "description": "true : faders ; false : grille de boutons." },
+              "page_names": { "type": "array", "description": "Noms affichés sur les pages.", "items": { "type": "object", "properties": {
+                  "page": { "type": "integer", "minimum": 1, "maximum": 8 }, "name": { "type": "string", "description": "40 caractères au plus ; vide : effacé." } }, "required": ["page", "name"] } },
+              "clear_pages": { "type": "array", "items": { "type": "integer" }, "description": "Pages à vider avant de poser les boutons (avec l'accord de l'utilisateur)." },
+              "overwrite": { "type": "boolean", "description": "Autoriser le remplacement de boutons occupés (avec l'accord de l'utilisateur)." },
+              "pads": { "type": "array", "items": { "type": "object", "properties": {
+                  "page": { "type": "integer", "minimum": 1, "maximum": 8, "description": "Défaut : 1." },
+                  "row": { "type": "integer", "minimum": 1, "description": "Ligne ; sans row ni col : premier bouton libre de la page." },
+                  "col": { "type": "integer", "minimum": 1 },
+                  "scene": { "type": ["integer", "string"], "description": "Scène (id ou nom) ; ou chaser, ou cuelist." },
+                  "chaser": { "type": ["integer", "string"] },
+                  "cuelist": { "type": ["integer", "string"] },
+                  "fade_in": { "type": "number", "description": "Fondu d'entrée (s)." },
+                  "fade_out": { "type": "number", "description": "Fondu de sortie (s)." },
+                  "button": { "type": "string", "enum": ["toggle", "flash"], "description": "toggle : allume / éteint (défaut) ; flash : tant qu'on appuie." },
+                  "clear": { "type": "boolean", "description": "Vider ce bouton (avec row et col)." } } } },
+              "dry_run": dry() } },
+          "annotations": write(true, true) },
         { "name": "set_setlist", "title": "Enchaînement",
           "description": "Remplace l'enchaînement des morceaux (timelines jouées à la suite).",
           "inputSchema": {
@@ -245,6 +273,8 @@ fn tools() -> Value {
               "name": { "type": "string", "description": "Nom de base (numéroté s'il y en a plusieurs)." },
               "universe": { "type": "integer", "description": "Univers, à partir de 1." },
               "address": { "type": "integer", "description": "Adresse DMX de départ (1..512)." },
+              "addresses": { "type": "array", "items": { "type": ["integer", "string"] }, "description": "Adresses d'un plan de feu, une par appareil dans l'ordre voulu (remplace count et address) : « univers.adresse » en texte (\"2.37\"), ou entier 1..512 dans l'univers « universe ». Une même adresse peut revenir plusieurs fois (appareils identiques branchés ensemble)." },
+              "names": { "type": "array", "items": { "type": "string" }, "description": "Nom de chaque appareil (repères du plan), dans le même ordre." },
               "group": { "type": "string", "description": "Groupe où ranger les fixtures (créé s'il n'existe pas)." },
               "dry_run": dry() }, "required": ["model"] },
           "annotations": write(false, false) },
@@ -263,6 +293,60 @@ fn tools() -> Value {
               "pan": { "type": ["array", "null"], "items": { "type": "number" } },
               "tilt": { "type": ["array", "null"], "items": { "type": "number" } },
               "dry_run": dry() }, "required": ["fixtures"] },
+          "annotations": write(false, true) },
+        { "name": "get_stage", "title": "Plateau 3D",
+          "description": "Vue 3D : repère (axes), salle, éléments de décor (scène, ponts, pieds, public…), projecteurs placés ou restant à placer (not_placed), et types d'éléments disponibles avec leur taille.",
+          "inputSchema": none, "annotations": ro },
+        { "name": "set_stage", "title": "Salle et décor 3D",
+          "description": "Construit ou modifie le plateau 3D : dimensions de la salle, fumée, éléments (scène, ponts, tours, pieds, public, instruments…). Sans id : crée ; avec id : modifie seulement ce qui est donné. Repère et types : get_stage.",
+          "inputSchema": { "type": "object", "properties": {
+              "room": { "type": "object", "description": "Salle en mètres.", "properties": { "width": { "type": "number" }, "depth": { "type": "number" }, "height": { "type": "number" } } },
+              "haze": { "type": "number", "description": "Fumée 0..1 (rend les faisceaux visibles)." },
+              "objects": { "type": "array", "items": { "type": "object", "properties": {
+                  "id": { "type": ["integer", "string"], "description": "Élément existant à modifier (id ou nom)." },
+                  "kind": { "type": "string", "description": format!("Type : {}, ou une forme de l'utilisateur (kinds de get_stage).", crate::ai::plateau::CATALOG.iter().map(|c| c.0).collect::<Vec<_>>().join(", ")) },
+                  "name": { "type": "string", "description": "Nom clair et unique (« Pont de face ») : sert à y placer des projecteurs." },
+                  "pos": { "type": "array", "items": { "type": "number" }, "description": "[x, y, z] : centre de la base ; pont : y = hauteur du dessous." },
+                  "size": { "type": "array", "items": { "type": "number" }, "description": "[largeur, hauteur, profondeur] ; défaut selon le type." },
+                  "rot": { "type": "array", "items": { "type": "number" }, "description": "Degrés [x, y, z] ; [0, 90, 0] = tourné d'un quart de tour vu de dessus." },
+                  "color": { "type": "string", "description": "« #rrggbb »." } } } },
+              "remove": { "type": "array", "items": { "type": ["integer", "string"] }, "description": "Éléments à retirer (id ou nom)." },
+              "replace": { "type": "boolean", "description": "Vider d'abord tout le décor existant (avec l'accord de l'utilisateur) ; les projecteurs placés restent." },
+              "dry_run": dry() } },
+          "annotations": write(true, false) },
+        { "name": "save_shape", "title": "Créer une forme 3D",
+          "description": "Ajoute un nouveau type d'élément au plateau 3D (instrument, meuble, décor) quand aucun type existant ne convient : assemblage de pièces simples, disponible dans tous les projets. Rester sobre : 3 à 30 pièces, silhouette reconnaissable. Ensuite : set_stage avec le « kind » renvoyé.",
+          "inputSchema": { "type": "object", "properties": {
+              "name": { "type": "string", "description": "Nom affiché (« Harpe »)." },
+              "group": { "type": "string", "description": "Rubrique de la liste (« Instruments », « Décor »…) ; défaut « Mes formes »." },
+              "size": { "type": "array", "items": { "type": "number" }, "description": "Dimensions hors tout [largeur, hauteur, profondeur] en m." },
+              "color": { "type": "string", "description": "« #rrggbb » : couleur par défaut des pièces sans couleur (réglable ensuite par élément)." },
+              "parts": { "type": "array", "items": { "type": "object", "properties": {
+                  "form": { "type": "string", "enum": ["box", "cylinder", "cone", "sphere", "torus", "person", "seated"], "description": "cylinder et cone : axe vertical ; torus : anneau à plat ; person : personne debout ; seated : personne assise avec sa chaise (bras non compris ; size habituel [0.7, 1.3, 0.9])." },
+                  "pos": { "type": "array", "items": { "type": "number" }, "description": "CENTRE de la pièce [x, y, z] en m, depuis le centre de la base de la forme ; y vers le haut, z vers le public (la face avant regarde +z)." },
+                  "size": { "type": "array", "items": { "type": "number" }, "description": "[largeur, hauteur, profondeur] en m, avant rotation." },
+                  "rot": { "type": "array", "items": { "type": "number" }, "description": "Degrés [x, y, z]." },
+                  "color": { "type": "string" }, "metal": { "type": "boolean" },
+                  "taper": { "type": "number", "description": "cylinder : diamètre du haut / diamètre du bas, 0..1." } }, "required": ["form", "pos", "size"] } },
+              "overwrite": { "type": "boolean", "description": "Remplacer une forme du même nom (avec l'accord de l'utilisateur)." },
+              "dry_run": dry() }, "required": ["name", "size", "parts"] },
+          "annotations": write(true, false) },
+        { "name": "place_fixtures", "title": "Placer les projecteurs en 3D",
+          "description": "Place des fixtures patchées dans la vue 3D, sur un élément du plateau ou à des coordonnées ; l'orientation est déduite de l'accrochage et de la cible. Une fixture déjà placée est déplacée.",
+          "inputSchema": { "type": "object", "properties": {
+              "placements": { "type": "array", "items": { "type": "object", "properties": {
+                  "fixtures": { "type": ["string", "integer", "array"], "description": "Fixtures, groupe ou rôle, dans l'ordre des positions." },
+                  "on": { "type": ["string", "integer"], "description": "Élément support (nom ou id) : pont, pied, tour, praticable." },
+                  "positions": { "type": "array", "items": { "type": "number" }, "description": "Avec « on » : mètres depuis le centre du support, négatif = gauche vue du public (tour : hauteur depuis sa base). Absent : réparties sur toute la largeur." },
+                  "at": { "type": "array", "items": { "type": "number" }, "description": "Un seul projecteur : [x, y, z]." },
+                  "from": { "type": "array", "items": { "type": "number" }, "description": "Rangée répartie de from à to : [x, y, z]." },
+                  "to": { "type": "array", "items": { "type": "number" } },
+                  "mount": { "type": "string", "enum": ["dessous", "dessus"], "description": "Accroché tête en bas ou posé. Défaut : dessous sur un pont, un pied en T ou au-dessus de 2 m ; dessus sinon." },
+                  "aim": { "type": ["string", "integer", "array"], "description": "Projecteurs fixes : « scène », « public », « bas », « haut », un élément, ou [x, y, z]. Défaut : scène en hauteur, public pour un blinder, haut au sol." },
+                  "rotation": { "type": "array", "items": { "type": "number" }, "description": "Dernier recours : degrés [x, y, z]." },
+                  "beam": { "type": "number", "description": "Angle du faisceau en degrés, si le plan le donne." } }, "required": ["fixtures"] } },
+              "remove": { "type": ["string", "integer", "array"], "description": "Fixtures à retirer de la vue 3D (elles restent patchées)." },
+              "dry_run": dry() } },
           "annotations": write(false, true) },
         { "name": "save_position", "title": "Position nommée",
           "description": "Enregistre dans le projet une position nommée (« public », « plafond », « batteur »…) pour des têtes mobiles : pan / tilt en fractions 0..1 de leur zone, ou [début, fin] pour un éventail réparti dans l'ordre des fixtures. Ensuite utilisable par son nom dans save_scene. Vérifier la position avec l'utilisateur (preview) : le sens dépend de l'accrochage.",
@@ -409,6 +493,8 @@ fn prompts() -> Value {
                          { "name": "style", "description": "Genre ou ambiance (rock, électro, ballade…)", "required": false } ] },
         { "name": "configurer_materiel", "title": "Configurer mon matériel",
           "description": "Patche vos appareils, crée les groupes, règle les zones et les positions utiles.", "arguments": [] },
+        { "name": "plan_de_feu", "title": "Partir d'un plan de feu",
+          "description": "Relève votre plan de feu (à joindre à la conversation), patche les appareils et construit une première vue 3D.", "arguments": [] },
         { "name": "retoucher_scene", "title": "Retoucher une scène",
           "description": "Modifie une scène existante selon votre demande.",
           "arguments": [ { "name": "scene", "description": "Nom de la scène", "required": true },
@@ -445,6 +531,14 @@ fn get_prompt(name: &str, args: &Value) -> Result<Value, String> {
              4. save_group par type d'appareil et par emplacement, avec mon accord sur les noms.\n\
              5. Pour les têtes mobiles : demande comment elles sont accrochées, set_zone pour limiter la course, puis save_position \
              pour les positions utiles (public, scène, plafond…), vérifiées une par une avec preview."
+            .to_string()),
+        "plan_de_feu" => ("Partir d'un plan de feu", "Je te donne un plan de feu : fais le patch et une première vue 3D dans LumiDMX.\n\
+             1. Si le plan n'est pas joint à la conversation, demande-le-moi. get_guide plan, puis get_rig et get_stage pour voir l'existant.\n\
+             2. Relève le plan dans un tableau (repère, modèle, mode DMX, univers, adresse, support, position), signale ce qui manque ou \
+             se lit mal, et attends ma validation.\n\
+             3. search_fixtures puis patch_fixtures avec les adresses et les repères du plan (dry_run d'abord), et un groupe par type ou emplacement.\n\
+             4. set_stage pour la salle, la scène et les ponts, puis place_fixtures.\n\
+             5. Termine par ce qui vient du plan, ce que tu as supposé et ce que je dois vérifier sur place."
             .to_string()),
         "retoucher_scene" => {
             let scene = need("scene")?;
@@ -501,22 +595,27 @@ async fn call_tool(ai: Arc<Ai>, name: &str, args: Value) -> Result<Value, String
             serde_json::to_value(r).map_err(|e| e.to_string())
         }
         "get_guide" => crate::ai::guide(args.get("topic").and_then(Value::as_str).unwrap_or("")).map(|t| json!({ "guide": t })),
+        "get_stage" => Ok(ai.get_stage()),
         "get_scene" => ai.get_scene(&args),
         "get_timeline" => ai.get_timeline(&args),
         // Outils qui modifient ou attendent la sortie : hors du runtime async (verrou, analyse, attente).
         "search_fixtures" => ai.search_fixtures(&args),
         "get_fixture_def" => ai.get_fixture_def(&args),
         "save_scene" | "save_timeline" | "set_clips" | "set_setlist" | "delete_items" | "undo" | "preview" | "transport" | "patch_fixtures" | "save_group" | "set_zone"
-        | "save_position" | "save_preset" | "save_fixture_def" | "save_cuelist" => {
+        | "set_stage" | "save_shape" | "place_fixtures" | "save_position" | "save_preset" | "save_fixture_def" | "save_cuelist" | "set_live" => {
             let name = name.to_string();
             tokio::task::spawn_blocking(move || match name.as_str() {
                 "save_fixture_def" => ai.save_fixture_def(&args),
                 "patch_fixtures" => ai.patch_fixtures(&args),
                 "save_group" => ai.save_group(&args),
                 "set_zone" => ai.set_zone(&args),
+                "set_stage" => ai.set_stage(&args),
+                "save_shape" => ai.save_shape(&args),
+                "place_fixtures" => ai.place_fixtures(&args),
                 "save_position" => ai.save_position(&args),
                 "save_preset" => ai.save_preset(&args),
                 "save_cuelist" => ai.save_cuelist(&args),
+                "set_live" => ai.set_live(&args),
                 "save_scene" => ai.save_scene(&args),
                 "save_timeline" => ai.save_timeline(&args),
                 "set_clips" => ai.set_clips(&args),
@@ -595,15 +694,31 @@ fn local_origin(headers: &HeaderMap) -> bool {
     matches!(host, "localhost" | "127.0.0.1" | "::1")
 }
 
+/// Requête venant de ce PC, et non d'une page web étrangère.
+pub fn is_local(peer: &SocketAddr, headers: &HeaderMap) -> bool {
+    peer.ip().is_loopback() && local_origin(headers)
+}
+
+/// En-tête par lequel la passerelle stdio rappelle le nom de l'assistant qu'elle sert.
+const CLIENT_HEADER: &str = "x-lumidmx-client";
+
+/// Nom de l'assistant dans un message `initialize`.
+fn client_name(msg: &Value) -> Option<&str> {
+    (msg["method"] == "initialize").then(|| msg["params"]["clientInfo"]["name"].as_str()).flatten()
+}
+
 /// `POST /mcp` : un message JSON-RPC (ou un lot) par requête, réponse JSON.
 pub async fn http(State(engine): State<Arc<Engine>>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, body: Bytes) -> Response {
-    if !peer.ip().is_loopback() || !local_origin(&headers) {
+    if !is_local(&peer, &headers) {
         return (StatusCode::FORBIDDEN, "MCP : connexions locales uniquement").into_response();
     }
     let msg: Value = match serde_json::from_slice(&body) {
         Ok(v) => v,
         Err(e) => return axum::Json(rpc_error(Value::Null, -32700, &format!("JSON invalide : {e}"))).into_response(),
     };
+    if let Some(c) = headers.get(CLIENT_HEADER).and_then(|v| v.to_str().ok()).or_else(|| client_name(&msg)) {
+        crate::connect::seen(c);
+    }
     let reply = match msg {
         Value::Array(list) => {
             let mut out = vec![];
@@ -625,13 +740,14 @@ pub async fn http(State(engine): State<Arc<Engine>>, ConnectInfo(peer): ConnectI
 // ——— Passerelle stdio ———
 
 /// Envoie un message au `/mcp` du moteur local ; renvoie le corps de la réponse (vide pour 202).
-fn post(port: u16, body: &str) -> std::io::Result<String> {
+/// `client` : nom de l'assistant servi (vide tant qu'il ne s'est pas présenté).
+fn post(port: u16, client: &str, body: &str) -> std::io::Result<String> {
     use std::io::{Read, Write};
     let mut s = std::net::TcpStream::connect(("127.0.0.1", port))?;
     s.set_read_timeout(Some(std::time::Duration::from_secs(300)))?;
     write!(
         s,
-        "POST /mcp HTTP/1.1\r\nHost: localhost:{port}\r\nContent-Type: application/json\r\nAccept: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "POST /mcp HTTP/1.1\r\nHost: localhost:{port}\r\nContent-Type: application/json\r\nAccept: application/json\r\n{CLIENT_HEADER}: {client}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     )?;
     let mut raw = Vec::new();
@@ -693,18 +809,36 @@ pub fn stdio_bridge(port: u16, data: Option<std::path::PathBuf>) {
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
     let mut started = false;
+    let client = Arc::new(std::sync::Mutex::new(String::new()));
+    // Signe de vie toutes les 10 s : voyant « en ligne » de l'interface, même sans demande en cours.
+    // S'arrête avec la passerelle, donc quand l'assistant se ferme.
+    {
+        let client = client.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(10));
+            let name = client.lock().unwrap().clone();
+            if !name.is_empty() {
+                let _ = post(port, &name, r#"{"jsonrpc":"2.0","id":0,"method":"ping"}"#);
+            }
+        });
+    }
     for line in stdin.lock().lines() {
         let Ok(line) = line else { break };
         let line = line.trim();
         if line.is_empty() {
             continue;
         }
-        let mut res = post(port, line);
+        if let Some(n) = serde_json::from_str::<Value>(line).ok().as_ref().and_then(client_name) {
+            // Seulement des caractères permis dans un en-tête HTTP.
+            *client.lock().unwrap() = n.chars().filter(|c| c.is_ascii_alphanumeric() || " -_.".contains(*c)).take(60).collect();
+        }
+        let name = client.lock().unwrap().clone();
+        let mut res = post(port, &name, line);
         if res.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::ConnectionRefused) && !started {
             started = true;
             eprintln!("LumiDMX ne tourne pas : démarrage du moteur…");
             if start_engine(port, data.as_deref()) {
-                res = post(port, line);
+                res = post(port, &name, line);
             }
         }
         let reply = match res {
@@ -771,7 +905,7 @@ mod tests {
     fn tool_schemas() {
         let t = tools();
         let names: Vec<&str> = t.as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
-        assert_eq!(names.len(), 25);
+        assert_eq!(names.len(), 30);
         assert!(names.contains(&"save_scene") && names.contains(&"undo"));
         let mut uniq = names.clone();
         uniq.sort_unstable();

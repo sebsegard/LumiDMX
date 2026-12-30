@@ -7,7 +7,8 @@
   // (affectations), dmx.pb (niveau / pas / état courants, ~10 Hz) et dmx.live (disposition).
   // Commandes : `playbackLevel` (fader, via live), `playbackToggle` (GO), `playbackFlash`
   // (maintenu), `playbackNext`, `playbackAssign` (affectation et réglages ; null = inchangé),
-  // `playbackReleaseAll`, `liveLayout`, `groupMaster` (masters de groupe).
+  // Clic droit : `playbackArm` met en attente ; `playbackArmedGo` lance l'attente et éteint le reste.
+  // `playbackReleaseAll`, `liveLayout`, `livePageName`, `groupMaster` (masters de groupe).
   import Fader from './Fader.svelte';
   import { dmx, cmd, live, type Playback, type PbState } from './dmx.svelte';
   import { PAGES, perPage, targetName, cueLabel } from './shows';
@@ -63,8 +64,20 @@
     cmd({ t: 'playbackFlash', slot, on });
   }
 
+  // ---- Mise en attente (clic droit), puis lancement groupé.
+  const isArmed = (slot: number) => dmx.armed.includes(slot);
+  let armedNames = $derived(dmx.armed.map((s) => bySlot.get(s)).filter((p) => !!p).map((p) => targetName(p!.target)));
+  const pageArmed = (p: number) => dmx.armed.some((s) => s >= p * n && s < (p + 1) * n);
+  function arm(e: MouseEvent, slot: number, p: Playback | undefined) {
+    e.preventDefault();
+    // Appui long sur un écran tactile : il a déjà lancé le pad, on ne le met pas aussi en attente.
+    if (!p || editMode || (e as PointerEvent).pointerType === 'touch') return;
+    cmd({ t: 'playbackArm', slot, on: null });
+  }
+
   // Pad (mode boutons) : action selon le réglage, ou édition.
   function padDown(e: PointerEvent, slot: number, p: Playback | undefined) {
+    if (e.button !== 0) return; // clic droit : mise en attente (arm)
     if (editMode || !p) {
       editing = slot;
       return;
@@ -85,8 +98,19 @@
   <div class="bar">
     <span class="lbl">Page</span>
     {#each Array.from({ length: PAGES }, (_, p) => p) as p}
-      <button class={['pg', { on: p === page, active: pageActive(p), used: pageUsed(p) }]} onclick={() => (page = p)}>{p + 1}</button>
+      <button
+        class={['pg', { on: p === page, active: pageActive(p), used: pageUsed(p), armed: pageArmed(p) }]}
+        onclick={() => (page = p)}
+        ondblclick={() => (editMode = true)}
+        title={dmx.livePages[p] ? `Page ${p + 1} : ${dmx.livePages[p]}` : `Page ${p + 1} (double-clic : nommer)`}
+      >{p + 1}{#if dmx.livePages[p]}<span class="pgname">{dmx.livePages[p]}</span>{/if}</button>
     {/each}
+    {#if dmx.armed.length}
+      <button class="launch" onclick={() => cmd({ t: 'playbackArmedGo' })} title={`Arrête tout et lance : ${armedNames.join(', ')}`}>
+        ▶ Lancer {dmx.armed.length === 1 ? armedNames[0] : `${dmx.armed.length} scènes`}
+      </button>
+      <button onclick={() => cmd({ t: 'playbackArmClear' })} title="Vider l'attente">✕</button>
+    {/if}
     <span class="spacer"></span>
     <button class={{ sel: editMode }} onclick={() => ((editMode = !editMode), (editing = null))} title="Toucher un emplacement pour l'affecter">
       ✎ Éditer
@@ -97,6 +121,19 @@
     <button class={{ sel: showLayout }} onclick={() => (showLayout = !showLayout)}>▦ Disposition</button>
     <button onclick={() => cmd({ t: 'playbackReleaseAll' })} title="Remet tous les playbacks à zéro">Tout relâcher</button>
   </div>
+
+  {#if editMode}
+    <label class="rename">Nom de la page {page + 1}
+      <input
+        type="text"
+        maxlength="40"
+        placeholder="Sans nom"
+        value={dmx.livePages[page] ?? ''}
+        onchange={(e) => cmd({ t: 'livePageName', page, name: e.currentTarget.value })}
+        onkeydown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+      />
+    </label>
+  {/if}
 
   {#if showLayout}
     <div class="layout">
@@ -149,7 +186,7 @@
 
   {#if dmx.scenes.length === 0 && dmx.chasers.length === 0}
     <p class="hint">
-      Aucune scène pour l'instant : réglez des fixtures dans le Programmer, cliquez « Enregistrer scène », puis
+      Aucune scène pour l'instant : réglez des fixtures dans le Programmer, cliquez « Nouvelle scène », puis
       affectez-la ici (« ✎ Éditer » puis toucher un emplacement) ou depuis l'onglet Scènes (« → Live »).
     </p>
   {/if}
@@ -216,12 +253,14 @@
 
 {#snippet pad(slot: number, p: Playback | undefined, st: PbState | undefined)}
   <button
-    class={['pad', { empty: !p, on: st?.on || st?.flash, editsel: editing === slot, editable: editMode }]}
+    class={['pad', { empty: !p, on: st?.on || st?.flash, armed: isArmed(slot), editsel: editing === slot, editable: editMode }]}
+    title={p && !editMode ? 'Clic droit : mettre en attente' : undefined}
+    oncontextmenu={(e) => arm(e, slot, p)}
     onpointerdown={(e) => padDown(e, slot, p)}
     onpointerup={() => padUp(slot, p)}
     onpointercancel={() => padUp(slot, p)}
   >
-    <span class="pnum">{slot + 1}{#if p?.button === 'flash'}<em> ⚡</em>{/if}</span>
+    <span class="pnum">{slot + 1}{#if p?.button === 'flash'}<em> ⚡</em>{/if}{#if isArmed(slot)}<b class="wait">en attente</b>{/if}</span>
     {#if p}
       <span class="pname">{targetName(p.target)}</span>
       {#if p.target.kind === 'chaser'}<span class="pstep">pas {(st?.step ?? 0) + 1}/{steps(p)}</span>{/if}
@@ -234,9 +273,9 @@
 {/snippet}
 
 {#snippet strip(slot: number, p: Playback | undefined, st: PbState | undefined)}
-  <div class={['strip', { empty: !p, on: st?.on, flashing: st?.flash, editsel: editing === slot }]}>
+  <div role="group" oncontextmenu={(e) => arm(e, slot, p)} class={['strip', { empty: !p, on: st?.on, armed: isArmed(slot), flashing: st?.flash, editsel: editing === slot }]}>
     <div class="top">
-      <span class="num">{slot + 1}</span>
+      <span class="num">{slot + 1}{#if isArmed(slot)}<b class="wait">en attente</b>{/if}</span>
       <button class="cfg" title="Affectation et réglages" onclick={() => (editing = editing === slot ? null : slot)}>⚙</button>
     </div>
     <div class="title" title={p ? targetName(p.target) : 'vide'}>
@@ -305,9 +344,29 @@
     color: var(--muted);
     margin-right: 4px;
   }
+  label.rename {
+    flex-direction: row;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .rename input {
+    width: 260px;
+  }
+  .pgname {
+    margin-left: 6px;
+    max-width: 130px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .pg {
-    width: 36px;
-    padding: 6px 0;
+    display: inline-flex;
+    justify-content: center;
+    min-width: 36px;
+    padding: 6px 9px;
     position: relative;
   }
   .pg.used {
@@ -329,6 +388,28 @@
     height: 6px;
     border-radius: 50%;
     background: var(--ok);
+  }
+  .pg.armed {
+    box-shadow: inset 0 -3px 0 #4aa8ff;
+  }
+  .launch {
+    margin-left: 8px;
+    max-width: 260px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    background: #4aa8ff;
+    border-color: #4aa8ff;
+    color: #08131f;
+    font-weight: 700;
+  }
+  .wait {
+    margin-left: 6px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: #4aa8ff;
+    color: #08131f;
+    font-size: 10px;
   }
   .spacer {
     flex: 1;
@@ -451,6 +532,11 @@
     background: #3a2a10;
     border-color: var(--accent);
     box-shadow: 0 0 14px #f5a62355;
+  }
+  .pad.armed,
+  .strip.armed {
+    outline: 2px dashed #4aa8ff;
+    outline-offset: -2px;
   }
   .pad.editable {
     outline: 1px dashed var(--muted);
