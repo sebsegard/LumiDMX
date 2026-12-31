@@ -73,7 +73,7 @@
           <ol>
             <li>Scannez et ouvrez dans <b>Chrome</b>.</li>
             <li>Menu <b>⋮ → Installer l'application</b> (ou « Ajouter à l'écran d'accueil »).</li>
-            <li>L'icône LumiDMX ouvre la télécommande en plein écran ; l'écran reste allumé pendant l'utilisation.</li>
+            <li>L'icône LumiRemote ouvre la télécommande en plein écran ; l'écran reste allumé pendant l'utilisation.</li>
           </ol>
         </section>
       </div>

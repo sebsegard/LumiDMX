@@ -117,7 +117,7 @@ PowerShell (Windows). Rafraîchir le PATH si cargo / node introuvables :
   émulateur), workflow `android.yml`. Le moteur est la même bibliothèque (`src/lib.rs`), démarrée par
   `src/android.rs` au lieu de `src/desktop.rs` ; ni USB, ni MIDI, ni télécommande, ni IA : Art-Net seul.
   Côté interface : `web/src/lib/platform.ts`. Nom « Console LumiDMX », à ne pas confondre avec la
-  télécommande installable (« Télécommande »).
+  télécommande installable (« LumiRemote »).
 - Dossier de données par défaut (`default_data_dir` dans `desktop.rs`) : `./data` ou `data/` à côté de
   l'exécutable s'il existe (portable, cas du PC de développement), sinon le dossier utilisateur
   (`%LOCALAPPDATA%\LumiDMX`, `~/.local/share/lumidmx`, `~/Library/Application Support/LumiDMX`).
