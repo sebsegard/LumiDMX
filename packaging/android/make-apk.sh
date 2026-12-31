@@ -25,12 +25,13 @@ while read -r target abi clang sysroot; do
     export "CC_$env=$llvm/bin/$clang$api-clang" "CXX_$env=$llvm/bin/$clang$api-clang++" "AR_$env=$llvm/bin/llvm-ar"
     up=${env^^}
     export "CARGO_TARGET_${up}_LINKER=$llvm/bin/$clang$api-clang"
-    # Pages mémoire de 16 Ko, exigées par les appareils récents.
-    export "CARGO_TARGET_${up}_RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384"
+    # Pages mémoire de 16 Ko (appareils récents) ; bibliothèque C++ de la sortie audio (oboe), que oboe-sys
+    # ne lie pas ; un symbole manquant arrête la compilation au lieu de faire planter l'application.
+    export "CARGO_TARGET_${up}_RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-lc++_static -C link-arg=-lc++abi -C link-arg=-Wl,--no-undefined"
     cargo rustc --release --lib --crate-type cdylib --target "$target"
     mkdir -p "$work/apk/lib/$abi"
     cp "target/$target/release/liblumidmx.so" "$work/apk/lib/$abi/"
-    # Bibliothèque C++ du NDK, utilisée par la sortie audio (oboe).
+    # Bibliothèque C++ partagée du NDK, si une dépendance la demande.
     needed=$("$llvm/bin/llvm-readelf" -d "target/$target/release/liblumidmx.so" | grep NEEDED)
     echo "$abi :" $(sed 's/.*\[\(.*\)\]/\1/' <<<"$needed")
     if [[ $needed == *'libc++_shared'* ]]; then
