@@ -3,11 +3,12 @@
 Les nouveautés de LumiDMX, de la plus récente à la plus ancienne. Le [README](README.md) donne
 la synthèse des fonctions ; ce fichier détaille ce qui change d'une version à l'autre.
 
-## Prochaine version
+## 0.5.0 (31 décembre 2026)
 
 - **macOS** (jamais testé sur un vrai Mac) : l'Open DMX est cherché tout seul, sans pilote FTDI D2XX ni
   option ; un contrôleur MIDI branché après le démarrage est vu ; signature locale de l'application. L'image
-  disque est essayée automatiquement à chaque fabrication.
+  disque est essayée automatiquement à chaque fabrication. Les autorisations demandées par le Mac sont
+  expliquées dans le [README](README.md#autorisations-sur-mac).
 - **Numéro de version** affiché au démarrage dans la console, et en bas de l'onglet Projet.
 
 ## 0.4.2 (31 décembre 2026)

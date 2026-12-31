@@ -141,9 +141,8 @@ Dans les **Releases** du dépôt :
 | macOS (Apple Silicon et Intel) | `lumidmx-X.Y.Z-macos-universal.dmg` | glisser LumiDMX dans Applications ; à la 1re ouverture, macOS refuse : Réglages › Confidentialité et sécurité › « Ouvrir quand même » |
 
 > **macOS : jamais testé sur un vrai Mac.** Le programme est compilé et ses tests passent sur les Mac de
-> GitHub, mais personne ne l'a encore essayé avec un Open DMX ou un contrôleur MIDI. Dernière version :
-> [0.4.1](https://github.com/sebsegard/LumiDMX/releases/tag/v0.4.1) ; la prochaine sera la 0.5. Vos retours
-> sont bienvenus dans les [issues](https://github.com/sebsegard/LumiDMX/issues).
+> GitHub, mais personne ne l'a encore essayé avec un Open DMX ou un vrai contrôleur MIDI. Vos retours sont
+> bienvenus dans les [issues](https://github.com/sebsegard/LumiDMX/issues).
 
 Le raccourci lance LumiDMX dans une fenêtre de console (le journal ; la fermer arrête LumiDMX) et
 ouvre l'interface dans le navigateur. Un second lancement ouvre simplement l'interface.
@@ -157,9 +156,19 @@ Selon le système :
 - **Linux** : Open DMX par le port série `/dev/ttyUSB0`, sans pilote à installer. Le `.deb` donne l'accès
   à l'interface ; avec l'archive portable, lancer une fois `sudo usermod -aG dialout $USER` puis
   redémarrer. Le message d'`apt` « Download is performed unsandboxed as root » est sans conséquence.
-- **macOS** (jamais testé sur un vrai Mac) : jusqu'à la 0.4.1, l'Open DMX demande de lancer
-  `lumidmx-engine` avec `--output /dev/cu.usbserial-…` ; à partir de la 0.5, il est cherché tout seul.
-  macOS peut demander l'accès au micro (son en direct) et au réseau local (Art-Net, téléphone) : accepter.
+- **macOS** (jamais testé sur un vrai Mac) : l'Open DMX est cherché tout seul, sans pilote à installer.
+  Voir les autorisations ci-dessous.
+
+#### Autorisations sur Mac
+| Quand | Ce que macOS demande | Quoi faire |
+|---|---|---|
+| 1re ouverture | refuse d'ouvrir l'application, qui n'a pas de signature Apple | Réglages Système › Confidentialité et sécurité › Sécurité › « Ouvrir quand même », puis le mot de passe du Mac. Le bouton reste environ une heure ; ensuite, rouvrir LumiDMX pour le retrouver |
+| 1er lancement | « LumiDMX » veut contrôler « Terminal » | **accepter** : le moteur tourne dans une fenêtre Terminal, et sans cet accord rien ne s'ouvre. En cas de refus : Réglages Système › Confidentialité et sécurité › Automatisation, cocher Terminal sous LumiDMX |
+| Téléphone ou tablette, si le coupe-feu du Mac est activé | connexions entrantes pour `lumidmx-engine` | **autoriser**, sinon la télécommande ne se connecte pas. À changer dans Réglages Système › Réseau › Coupe-feu › Options |
+| « Son en direct » (panneau à activer) | accès au micro, sans doute au nom de « Terminal » | accepter pour caler les effets sur la musique ; sinon l'entrée reste muette. À changer dans Réglages Système › Confidentialité et sécurité › Micro, puis relancer LumiDMX |
+
+L'accès au « réseau local » (Art-Net) ne devrait pas être
+demandé, car macOS l'accorde aux programmes lancés dans le Terminal ; s'il l'est, accepter.
 
 ### Archives portables
 Les releases contiennent aussi des archives (`.zip`, `.tar.gz`) : décompresser, lancer `lumidmx`

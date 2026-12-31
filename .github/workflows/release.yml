@@ -161,7 +161,8 @@ jobs:
               dans le menu des applications. Open DMX : rien d'autre à installer.
             - **macOS** (Apple Silicon et Intel) : **jamais testé sur un vrai Mac**, retours bienvenus. Ouvrir
               le `.dmg`, glisser LumiDMX dans Applications et l'ouvrir ; macOS refuse la première fois :
-              Réglages › Confidentialité et sécurité › « Ouvrir quand même ».
+              Réglages › Confidentialité et sécurité › « Ouvrir quand même ». Accepter ensuite que
+              LumiDMX contrôle le Terminal.
 
             **Archives portables** (`.zip`, `.tar.gz`) : décompresser et lancer `lumidmx`, puis ouvrir
             http://localhost:8080.
