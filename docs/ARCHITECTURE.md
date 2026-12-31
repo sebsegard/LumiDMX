@@ -310,7 +310,8 @@ Un thread `audio-in` capture l'entrée choisie (cpal, via rodio) et nourrit l'an
 ~12 ms (ou une sortie du PC : WASAPI « loopback » sous Windows, source moniteur lue par `parec` sous
 Linux ; une sortie muette est complétée par du silence), énergie par bande (graves < 150 Hz, médiums, aigus > 3 kHz, filtres biquad), enveloppe des
 attaques, kick (attaque des graves au-dessus de la moyenne récente), tempo par autocorrélation sur
-6 s (pondérée autour de 120 BPM, stabilisée par la médiane des estimations), phase par un peigne
+8 s (note de chaque tempo à 1, 2, 3 et 4 temps d'écart, moyenne glissante, préférence pour les tempos
+moyens et pour celui déjà trouvé ; essai sur de vrais morceaux : test ignoré `tempo_vrais_morceaux`), phase par un peigne
 aligné sur les attaques. À chaque image, `Engine::sound_tick` cale si besoin le tempo des effets
 (et rapproche doucement leur phase), puis traduit bandes, kick et temps en messages d'un
 contrôleur virtuel « Son (entrée audio) » traités comme du MIDI (`midi_msg`, sans apprentissage

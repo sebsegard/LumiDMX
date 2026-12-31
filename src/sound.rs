@@ -15,9 +15,10 @@
 //! propose pas. macOS n'offre rien d'équivalent : il faut un périphérique virtuel (BlackHole…),
 //! qui apparaît alors parmi les entrées.
 //!
-//! Le tempo vient de l'autocorrélation de l'enveloppe des attaques sur les 6 dernières secondes,
-//! pondérée autour de 120 BPM, puis stabilisée (médiane des dernières estimations) ; la phase,
-//! d'un peigne aligné sur les attaques. Rien n'est envoyé tant que la confiance est faible.
+//! Le tempo vient de l'autocorrélation de l'enveloppe des attaques (trois bandes) sur les 8 dernières
+//! secondes : chaque tempo est noté par la ressemblance à 1, 2, 3 et 4 temps d'écart, avec une moyenne
+//! glissante de quelques secondes et une préférence pour les tempos moyens et pour celui déjà trouvé.
+//! La phase vient d'un peigne aligné sur les attaques. Rien n'est donné tant que la confiance est faible.
 
 use crate::ai::audio::Biquad;
 use rodio::cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -38,11 +39,20 @@ pub const DEVICE: &str = "Son (entrée audio)";
 /// Durée d'une trame d'analyse (≈ 86 par seconde).
 const HOP_S: f64 = 0.0116;
 /// Historique des attaques pour le tempo.
-const HISTORY_S: f64 = 6.0;
+const HISTORY_S: f64 = 8.0;
 /// Intervalle entre deux estimations du tempo.
 const TEMPO_EVERY_S: f64 = 0.5;
+/// Confiance à partir de laquelle un tempo est donné, à l'écran comme aux effets.
+pub const FOLLOW_MIN: f32 = 0.35;
+/// Ressemblance moyenne (0..1) → confiance.
+const CONF: f64 = 2.5;
 const BPM_MIN: f64 = 60.0;
 const BPM_MAX: f64 = 200.0;
+/// Pas de la grille des tempos essayés, et leur nombre.
+const BPM_STEP: f64 = 0.5;
+const GRID: usize = ((BPM_MAX - BPM_MIN) / BPM_STEP) as usize + 1;
+/// Part de chaque nouvelle estimation dans la moyenne glissante (une toutes les 0,5 s).
+const BLEND: f64 = 0.12;
 
 /// Réglages (propres au PC : data/sound.json).
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -107,7 +117,9 @@ pub struct Analyzer {
     peak: [f64; 4],
     /// Niveaux lissés affichés.
     smooth: [f64; 4],
-    prev_log: [f64; 2],
+    prev_log: f64,
+    /// Énergies des trois bandes à la trame précédente (log, relatives à leur maximum).
+    prev_bands: [f64; 3],
     /// Enveloppe des attaques (trames).
     odf: VecDeque<f64>,
     /// Attaques des graves seules (kick).
@@ -115,7 +127,9 @@ pub struct Analyzer {
     frame: u64,
     last_kick: u64,
     next_tempo: u64,
-    estimates: VecDeque<f64>,
+    /// Score moyen de chaque tempo de la grille, et poids accumulé (0 au départ, tend vers 1).
+    scores: Vec<f64>,
+    weight: f64,
     bpm: Option<f64>,
     confidence: f64,
     /// Trame du dernier temps (fractionnaire) et période en trames.
@@ -141,13 +155,15 @@ impl Analyzer {
             hp_high: Biquad::new(sr, 3000.0, true),
             peak: [1e-4; 4],
             smooth: [0.0; 4],
-            prev_log: [0.0; 2],
+            prev_log: 0.0,
+            prev_bands: [0.0; 3],
             odf: VecDeque::new(),
             kick_odf: VecDeque::new(),
             frame: 0,
             last_kick: 0,
             next_tempo: 0,
-            estimates: VecDeque::new(),
+            scores: vec![0.0; GRID],
+            weight: 0.0,
             bpm: None,
             confidence: 0.0,
             beat_at: 0.0,
@@ -201,10 +217,16 @@ impl Analyzer {
         }
         // Attaques : hausse du log de l'énergie (graves surtout, plus le global).
         let lb = (1.0 + 1000.0 * rms[1]).ln();
-        let lf = (1.0 + 1000.0 * rms[0]).ln();
-        let kick = (lb - self.prev_log[0]).max(0.0);
-        let o = kick + 0.5 * (lf - self.prev_log[1]).max(0.0);
-        self.prev_log = [lb, lf];
+        let kick = (lb - self.prev_log).max(0.0);
+        self.prev_log = lb;
+        // Pour le tempo : attaques des trois bandes, chacune relative à son maximum récent (une
+        // caisse claire ou un charleston comptent autant qu'une grosse caisse).
+        let mut o = 0.0;
+        for i in 0..3 {
+            let l = (1.0 + 30.0 * rms[i + 1] / self.peak[i + 1].max(1e-3)).ln();
+            o += (l - self.prev_bands[i]).max(0.0);
+            self.prev_bands[i] = l;
+        }
         let max_len = (HISTORY_S * fps) as usize;
         for (buf, v) in [(&mut self.odf, o), (&mut self.kick_odf, kick)] {
             buf.push_back(v);
@@ -249,62 +271,65 @@ impl Analyzer {
         // Silence (ou bruit de fond) : pas de tempo.
         if self.peak[0] < 2e-3 {
             self.confidence = 0.0;
+            self.weight = 0.0;
+            self.scores.fill(0.0);
             return;
         }
+        // Enveloppe centrée, légèrement lissée (tolère un jeu humain ou un pas de trame).
         let x: Vec<f64> = self.odf.iter().copied().collect();
         let mean = x.iter().sum::<f64>() / n as f64;
-        let d: Vec<f64> = x.iter().map(|v| v - mean).collect();
-        let e0: f64 = d.iter().map(|v| v * v).sum();
+        let d: Vec<f64> = (0..n).map(|i| 0.5 * x[i] + 0.25 * (x[i.saturating_sub(1)] + x[(i + 1).min(n - 1)]) - mean).collect();
+        let e0 = d.iter().map(|v| v * v).sum::<f64>() / n as f64;
         if e0 < 1e-9 {
             self.confidence = 0.0;
             return;
         }
-        let acf = |lag: usize| -> f64 { (lag..n).map(|i| d[i] * d[i - lag]).sum::<f64>() / e0 };
-        let lag_min = (60.0 * fps / BPM_MAX).floor() as usize;
-        let lag_max = ((60.0 * fps / BPM_MIN).ceil() as usize).min(n - 1);
-        let mut best = (0usize, f64::MIN, 0.0);
-        let mut vals = vec![0.0; lag_max + 2];
-        for lag in lag_min.saturating_sub(1)..=lag_max + 1 {
-            if lag < n {
-                vals[lag] = acf(lag);
+        // Autocorrélation non biaisée, jusqu'à 4 temps au tempo le plus lent (ou la moitié de l'historique).
+        let max = ((240.0 * fps / BPM_MIN) as usize + 2).min(n / 2);
+        let acf: Vec<f64> = (0..=max).map(|lag| (lag..n).map(|i| d[i] * d[i - lag]).sum::<f64>() / (n - lag) as f64 / e0).collect();
+        let at = |lag: f64| {
+            let k = lag as usize;
+            (k < max).then(|| acf[k] + (acf[k + 1] - acf[k]) * (lag - k as f64))
+        };
+        // Un tempo est bon si la musique se ressemble à 1, 2, 3 et 4 temps d'écart. La moyenne
+        // glissante sur plusieurs secondes gomme les passages ambigus ; tempos moyens favorisés.
+        self.weight += (1.0 - self.weight) * BLEND;
+        for (g, score) in self.scores.iter_mut().enumerate() {
+            let p = 60.0 * fps / (BPM_MIN + g as f64 * BPM_STEP);
+            let (mut sum, mut w) = (0.0, 0.0);
+            for (k, wk) in [(1.0, 1.0), (2.0, 1.0), (3.0, 0.5), (4.0, 1.0)] {
+                if let Some(v) = at(k * p) {
+                    sum += v * wk;
+                    w += wk;
+                }
+            }
+            *score += (sum / w.max(1e-9) - *score) * BLEND;
+        }
+        let bpm_at = |g: f64| BPM_MIN + g * BPM_STEP;
+        let prior = |g: usize| (-0.5 * ((bpm_at(g as f64) / 115.0).log2() / 0.6).powi(2)).exp();
+        let val = |g: usize| self.scores[g].max(0.0) * prior(g);
+        let top = |r: std::ops::Range<usize>| r.max_by(|a, b| val(*a).total_cmp(&val(*b))).unwrap_or(0);
+        let mut best = top(0..GRID);
+        // Tempo déjà trouvé et toujours presque aussi bon : on le garde (pas de va-et-vient).
+        if let Some(b) = self.bpm.filter(|_| self.confidence >= FOLLOW_MIN as f64) {
+            let g = ((b - BPM_MIN) / BPM_STEP).round().max(0.0) as usize;
+            let near = top(g.saturating_sub(6)..(g + 7).min(GRID));
+            if val(near) >= 0.8 * val(best) {
+                best = near;
             }
         }
-        for lag in lag_min..=lag_max {
-            let bpm = 60.0 * fps / lag as f64;
-            let w = (-0.5 * ((bpm / 120.0).log2() / 1.0).powi(2)).exp();
-            // Le double de la période renforce une vraie pulsation (temps forts réguliers).
-            let two = if 2 * lag < vals.len() { vals[2 * lag].max(0.0) * 0.5 } else { 0.0 };
-            let score = (vals[lag] + two) * w;
-            if score > best.1 {
-                best = (lag, score, vals[lag]);
-            }
-        }
-        let (lag, _, peak) = best;
-        if lag == 0 || peak <= 0.05 {
-            self.confidence = (peak.max(0.0) * 2.0).min(1.0);
+        // Moyenne ramenée à son poids : juste dès les premières secondes.
+        self.confidence = (self.scores[best] / self.weight * CONF).clamp(0.0, 1.0) * (self.weight / 0.3).min(1.0);
+        if self.confidence < FOLLOW_MIN as f64 {
             return;
         }
         // Interpolation parabolique autour du pic.
-        let (a, b, c) = (vals[lag - 1], vals[lag], vals[lag + 1]);
+        let (a, b, c) = (self.scores[best.saturating_sub(1)], self.scores[best], self.scores[(best + 1).min(GRID - 1)]);
         let den = a - 2.0 * b + c;
         let off = if den.abs() > 1e-12 { (0.5 * (a - c) / den).clamp(-0.5, 0.5) } else { 0.0 };
-        let period = lag as f64 + off;
-        let bpm = 60.0 * fps / period;
-        self.estimates.push_back(bpm);
-        if self.estimates.len() > 6 {
-            self.estimates.pop_front();
-        }
-        let mut s: Vec<f64> = self.estimates.iter().copied().collect();
-        s.sort_by(|a, b| a.total_cmp(b));
-        let med = s[s.len() / 2];
-        // Accord des dernières estimations : tempo stable.
-        let agree = s.iter().filter(|v| (*v / med - 1.0).abs() < 0.03).count() as f64 / s.len() as f64;
-        self.confidence = (peak * 2.0).min(1.0) * agree;
-        if self.confidence < 0.25 || s.len() < 3 {
-            return;
-        }
-        self.bpm = Some((med * 10.0).round() / 10.0);
-        self.period = 60.0 * fps / med;
+        let bpm = bpm_at(best as f64 + off);
+        self.bpm = Some((bpm * 10.0).round() / 10.0);
+        self.period = 60.0 * fps / bpm;
         self.align_phase();
     }
 
@@ -350,7 +375,7 @@ impl Analyzer {
         Snapshot {
             levels: self.smooth.map(|v| ((v * 100.0).round() / 100.0) as f32),
             // Tempo affiché seulement s'il est encore fiable (sinon la dernière valeur resterait).
-            bpm: self.bpm.filter(|_| self.confidence >= 0.25).map(|b| b as f32),
+            bpm: self.bpm.filter(|_| self.confidence >= FOLLOW_MIN as f64).map(|b| b as f32),
             confidence: ((self.confidence * 100.0).round() / 100.0) as f32,
             phase,
             kicks: self.kicks,
@@ -702,6 +727,49 @@ mod tests {
         assert!(d.min(1.0 - d) < 0.12, "phase {} attendue {expect}", s.phase);
         // Graves forts, aigus présents.
         assert!(s.levels[1] > 0.2 && s.levels[0] > 0.1, "niveaux {:?}", s.levels);
+    }
+
+    /// Aide au réglage : suit le tempo des musiques connues de `data/audio`, comme en direct
+    /// (`cargo test tempo_vrais_morceaux -- --ignored --nocapture`).
+    #[test]
+    #[ignore]
+    fn tempo_vrais_morceaux() {
+        let known = [("Tiger", 108.66), ("Rock You", 81.55), ("We Are Free", 130.0), ("FRIENDS", 95.94), ("Price Tag", 87.5)];
+        let Ok(dir) = std::fs::read_dir("data/audio") else { return };
+        let files: Vec<_> = dir.flatten().map(|f| f.path()).collect();
+        std::thread::scope(|sc| {
+            for (name, bpm) in known {
+                let Some(path) = files.iter().find(|p| p.to_string_lossy().contains(name)) else { continue };
+                sc.spawn(move || {
+                    let (s, sr) = crate::ai::audio::decode(path).unwrap();
+                    let mut a = Analyzer::new(sr);
+                    let (mut n, mut given, mut good, mut octave, mut jumps, mut last, mut first) = (0, 0, 0, 0, 0, 0.0f64, None);
+                    let mut seen = std::collections::BTreeMap::<i32, u32>::new();
+                    for c in s.chunks(sr as usize / 2) {
+                        a.push(c);
+                        n += 1;
+                        let snap = a.snapshot();
+                        let Some(b) = snap.bpm.filter(|_| snap.confidence >= FOLLOW_MIN).map(|b| b as f64) else { continue };
+                        given += 1;
+                        *seen.entry(b.round() as i32).or_default() += 1;
+                        let near = |t: f64| (b / t - 1.0).abs() < 0.03;
+                        if near(bpm) {
+                            good += 1;
+                            first.get_or_insert(n as f64 / 2.0);
+                        } else if near(bpm * 2.0) || near(bpm / 2.0) {
+                            octave += 1;
+                        }
+                        jumps += (last > 0.0 && (b / last - 1.0).abs() > 0.04) as u32;
+                        last = b;
+                    }
+                    let mut top: Vec<_> = seen.into_iter().collect();
+                    top.sort_by_key(|x| std::cmp::Reverse(x.1));
+                    top.truncate(5);
+                    let pc = |x: i32| 100 * x / n;
+                    eprintln!("{name:12} {bpm:6} : donné {}% juste {}% octave {}% sauts {jumps} 1er juste {first:?} s  {top:?}", pc(given), pc(good), pc(octave));
+                });
+            }
+        });
     }
 
     /// Sortie du PC : liste des moniteurs, et silence quand plus rien ne joue.

@@ -115,6 +115,8 @@ pub enum Event {
     SceneFx { list: Vec<SceneFxView> },
     /// Nouveau temps (pour le témoin de tempo).
     Beat { n: u64 },
+    /// Tempo des effets changé, quelle qu'en soit la cause (musique suivie, timeline, TAP…).
+    Tempo { bpm: f32 },
     /// Contrôleurs détectés, page MIDI, action en attente d'apprentissage.
     MidiState { page: usize, learning: Option<MidiAction>, inputs: Vec<String>, outputs: Vec<String> },
     MidiMaps { maps: Vec<MidiMap> },
@@ -527,6 +529,8 @@ struct State {
     scene_fx_sent: Vec<SceneFxView>,
     /// Dernier numéro de temps diffusé (événement `Beat`).
     beat_sent: u64,
+    /// Dernier tempo annoncé aux interfaces.
+    bpm_sent: f32,
     /// Action en attente d'apprentissage MIDI / clavier.
     midi_learn: Option<MidiAction>,
     /// Page MIDI : décale les index de playbacks des mappings (page × lignes × colonnes).
@@ -1967,6 +1971,7 @@ impl Engine {
             scene_fx: HashMap::new(),
             scene_fx_sent: vec![],
             beat_sent: 0,
+            bpm_sent: 0.0,
             midi_learn: None,
             midi_page: 0,
             midi_fb: HashMap::new(),
@@ -2094,17 +2099,15 @@ impl Engine {
             // Tempo : hors timeline à tempo en lecture (c'est alors elle qui décide).
             let tl_tempo = self.audio.playing() && s.tl.current.and_then(|id| s.show.timelines.iter().find(|t| t.id == id)).is_some_and(|t| t.bpm.is_some());
             if let (true, Some(bpm), false) = (s.sound_cfg.follow, snap.bpm, tl_tempo) {
-                if snap.confidence >= 0.35 {
-                    if (s.fx.bpm - bpm).abs() > 0.05 {
-                        s.fx.set_bpm(bpm);
-                    }
-                    // Phase : rapproche doucement le compteur de temps du temps entendu.
-                    let err = (snap.phase - s.fx.beat.rem_euclid(1.0) + 0.5).rem_euclid(1.0) - 0.5;
-                    let shift = err * 0.2;
-                    s.fx.beat += shift;
-                    for e in &mut s.fx.effects {
-                        e.phase += shift / e.params.beats as f64;
-                    }
+                if (s.fx.bpm - bpm).abs() > 0.05 {
+                    s.fx.set_bpm(bpm);
+                }
+                // Phase : rapproche doucement le compteur de temps du temps entendu.
+                let err = (snap.phase - s.fx.beat.rem_euclid(1.0) + 0.5).rem_euclid(1.0) - 0.5;
+                let shift = err * 0.2;
+                s.fx.beat += shift;
+                for e in &mut s.fx.effects {
+                    e.phase += shift / e.params.beats as f64;
                 }
             }
             // Contrôleur virtuel : niveaux (CC 1 à 4, seulement s'ils bougent), kick et temps (notes).
@@ -3589,6 +3592,10 @@ impl Engine {
                 evs.push(Event::SceneFx { list: views });
             }
             midi_feedback(s);
+            if s.fx.bpm != s.bpm_sent {
+                s.bpm_sent = s.fx.bpm;
+                evs.push(Event::Tempo { bpm: s.fx.bpm });
+            }
             let beat = s.fx.beat.floor() as u64;
             if beat != s.beat_sent {
                 s.beat_sent = beat;
@@ -4792,6 +4799,29 @@ mod tests {
         }
         e.midi_msg(&dev, MsgKind::Note, 0, 36, 0, false);
         assert!(e.state.lock().unwrap().quick_on.is_empty(), "fin du kick → blinder relâché (maintenu)");
+    }
+
+    /// Tempo changé par le moteur lui-même (musique suivie) : l'interface est prévenue, une fois.
+    #[test]
+    fn tempo_change_is_announced() {
+        let (e, _, _) = rig();
+        let levels = [0u8; CHANNELS];
+        let mut rx = e.subscribe();
+        let mut heard = || {
+            std::thread::sleep(Duration::from_millis(120)); // publication limitée à ~10 Hz
+            e.publish_levels(&levels);
+            let mut v = vec![];
+            while let Ok(ev) = rx.try_recv() {
+                if let Event::Tempo { bpm } = ev {
+                    v.push(bpm);
+                }
+            }
+            v
+        };
+        heard();
+        e.state.lock().unwrap().fx.set_bpm(140.0);
+        assert_eq!(heard(), [140.0]);
+        assert!(heard().is_empty());
     }
 
     /// TAP ou BPM réglé à la main : la musique ne donne plus le tempo.

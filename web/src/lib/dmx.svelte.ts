@@ -322,6 +322,7 @@ export function connect() {
         break;
       case 'sceneFx': dmx.sceneFx = m.list; break;
       case 'beat': dmx.beat = m.n; break;
+      case 'tempo': dmx.bpm = m.bpm; break;
       case 'live': dmx.live = m.layout; dmx.livePages = m.pages; break;
       case 'midiState': dmx.midi = { page: m.page, learning: m.learning, inputs: m.inputs, outputs: m.outputs }; break;
       case 'midiMaps': dmx.midiMaps = m.maps; break;
