@@ -97,7 +97,7 @@ jobs:
           echo "::error::Tablette simulée non démarrée : $(grep -iE 'error|fatal|not enough|unable|panic' /tmp/emulateur.log | tail -4 | tr '\n' ' ')"
           exit 1
 
-      - name: Essai dans l'émulateur      - name: Essai dans l'émulateur
+      - name: Essai dans l'émulateur
         timeout-minutes: 10
         run: node packaging/android/test-apk.mjs dist/*.apk captures
 
