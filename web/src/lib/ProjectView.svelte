@@ -13,6 +13,12 @@
 
   const fmt = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' });
 
+  // Version du moteur, affichée en bas de l'onglet.
+  let version = $state('');
+  $effect(() => {
+    fetch('/api/info').then((r) => r.json()).then((i) => (version = i.version ?? ''), () => {});
+  });
+
   // Export / import : opération en cours, compte rendu, ou choix à faire (éléments différents sur ce PC).
   let busy = $state('');
   let report = $state<{ text: string; missing: string[]; error?: boolean } | null>(null);
@@ -203,6 +209,13 @@
       </ul>
     {/if}
   </section>
+
+  {#if version}
+    <p class="hint">
+      LumiDMX {version} ·
+      <a href="https://github.com/sebsegard/LumiDMX/releases" target="_blank" rel="noreferrer">versions et nouveautés</a>
+    </p>
+  {/if}
 </div>
 
 <style>

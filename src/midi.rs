@@ -22,6 +22,20 @@ fn is_synth(name: &str) -> bool {
     n.contains("wavetable") || n.contains("gs synth") || n.contains("synthé") || n.contains("midi through")
 }
 
+/// Attente entre deux tours. Sous macOS, elle fait tourner la boucle d'événements de ce thread, celui
+/// qui crée les clients CoreMIDI : c'est par elle que le système annonce les contrôleurs branchés ou
+/// débranchés. Sans cela, la liste des ports resterait celle du démarrage.
+fn pause(d: Duration) {
+    #[cfg(target_os = "macos")]
+    let d = {
+        use core_foundation::runloop::{kCFRunLoopDefaultMode, CFRunLoop};
+        let start = Instant::now();
+        CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, d, false);
+        d.saturating_sub(start.elapsed()) // sans client MIDI, la boucle rend la main aussitôt
+    };
+    thread::sleep(d);
+}
+
 /// Port ouvert par LumiDMX lui-même (ou par une autre instance). Sous Linux (ALSA), chaque connexion
 /// crée un port visible de tous : s'y connecter en créerait un nouveau à chaque recherche, jusqu'à
 /// épuiser les 192 clients du séquenceur (« open /dev/snd/seq failed: Cannot allocate memory »).
@@ -59,7 +73,7 @@ pub fn spawn(engine: Arc<Engine>) {
                         }
                     }
                 }
-                thread::sleep(Duration::from_millis(20));
+                pause(Duration::from_millis(20));
             }
         })
         .expect("thread MIDI");

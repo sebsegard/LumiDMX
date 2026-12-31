@@ -30,6 +30,10 @@ local-ip-address = "0.6"
 time = "0.3"
 rodio = { version = "0.20", default-features = false, features = ["symphonia-mp3", "symphonia-wav", "symphonia-flac"] }
 
+# Boucle d'événements CoreMIDI (déjà utilisée par midir), pour voir les contrôleurs branchés à chaud.
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10"
+
 # Paquet Debian / Ubuntu (cargo deb --no-build, après cargo build --release) : voir .github/workflows/release.yml.
 [package.metadata.deb]
 maintainer = "sebsegard <24532629+sebsegard@users.noreply.github.com>"

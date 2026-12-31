@@ -32,9 +32,14 @@ impl SerialDmx {
     }
 }
 
-/// Ports série candidats pour la détection automatique : pour l'instant Linux seulement
-/// (/dev/ttyUSB*). Sous Windows et macOS, la liste est vide (ou ne trouve rien) : le port
-/// s'indique alors explicitement avec `--output` (COM3, /dev/cu.usbserial-…).
+/// Début du nom des ports série des interfaces FTDI, avec le pilote fourni par le système.
+#[cfg(target_os = "macos")]
+const PREFIX: &str = "/dev/cu.usbserial";
+#[cfg(all(unix, not(target_os = "macos")))]
+const PREFIX: &str = "/dev/ttyUSB";
+
+/// Ports série candidats pour la détection automatique (Linux et macOS). Sous Windows, la liste est
+/// vide : l'interface s'ouvre par D2XX, ou par un port indiqué avec `--output COM3`.
 pub fn candidates() -> Vec<String> {
     #[cfg(unix)]
     {
@@ -42,7 +47,7 @@ pub fn candidates() -> Vec<String> {
             .map(|rd| {
                 rd.filter_map(|e| e.ok())
                     .map(|e| e.path().to_string_lossy().into_owned())
-                    .filter(|p| p.starts_with("/dev/ttyUSB"))
+                    .filter(|p| p.starts_with(PREFIX))
                     .collect()
             })
             .unwrap_or_default();
@@ -54,7 +59,6 @@ pub fn candidates() -> Vec<String> {
         Vec::new()
     }
 }
-
 impl DmxPort for SerialDmx {
     fn name(&self) -> String {
         self.name.clone()

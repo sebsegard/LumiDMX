@@ -87,8 +87,8 @@ fn open(spec: &OutputSpec) -> Result<Box<dyn DmxPort>, String> {
                     Ok(d) => return Ok(Box::new(d)),
                     Err(e) => errors.push(e),
                 },
-                // Sous Linux, le port série suffit : ne pas réclamer un pilote D2XX inutile.
-                _ if cfg!(target_os = "linux") => {}
+                // Linux, macOS : le port série du système suffit, ne pas réclamer un pilote D2XX inutile.
+                _ if cfg!(unix) => {}
                 Ok(_) => {}
                 // À distinguer d'une interface absente : sous Windows, l'Open DMX ne marchera pas sans lui.
                 Err(e) if cfg!(windows) && e.contains("introuvable") => {

@@ -4,7 +4,8 @@
 #
 # L'application ouvre une fenêtre Terminal qui fait tourner le moteur (journal visible ; fermer la
 # fenêtre arrête LumiDMX) et ouvre l'interface dans le navigateur. Les données vont dans
-# ~/Library/Application Support/LumiDMX. Application non signée : clic droit › Ouvrir la 1re fois.
+# ~/Library/Application Support/LumiDMX. Application sans signature Apple : la 1re fois, accord à donner
+# dans Réglages › Confidentialité et sécurité (clic droit › Ouvrir avant macOS 15).
 set -euo pipefail
 
 VERSION="$1"
@@ -58,9 +59,17 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>Son en direct : caler les effets sur la musique.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Ouvrir la fenêtre Terminal qui fait tourner LumiDMX.</string>
 </dict>
 </plist>
 EOF
+
+# Signature locale (sans compte Apple) : sans elle, macOS peut annoncer une application
+# « endommagée ». Elle n'évite pas l'accord à donner à la première ouverture.
+codesign --force --sign - "$APP/Contents/MacOS/lumidmx-engine"
+codesign --force --sign - "$APP"
+codesign --verify --deep --strict "$APP"
 
 # Image disque : l'application + un raccourci vers /Applications (glisser-déposer).
 STAGE="$WORK/dmg"

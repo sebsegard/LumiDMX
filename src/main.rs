@@ -100,6 +100,15 @@ fn default_data_dir() -> std::path::PathBuf {
     user.unwrap_or(local)
 }
 
+/// Message d'accueil de la console : nom et numéro de version, encadrés.
+fn banner() -> String {
+    let lines = [format!("LumiDMX {}", env!("CARGO_PKG_VERSION")), "Console lumière DMX".to_string()];
+    let width = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) + 6;
+    let bar = "─".repeat(width);
+    let body: String = lines.iter().map(|l| format!("  │{l:^width$}│\n")).collect();
+    format!("\n  ╭{bar}╮\n{body}  ╰{bar}╯\n")
+}
+
 /// Ouvre une adresse dans le navigateur par défaut du système (sans attendre).
 fn open_browser(url: &str) {
     let res = if cfg!(windows) {
@@ -141,6 +150,8 @@ async fn main() {
             std::process::exit(2);
         }
     };
+
+    println!("{}", banner());
 
     // Le port HTTP est pris avant de démarrer le moteur : si LumiDMX tourne déjà (double-clic sur le
     // raccourci), on ouvre simplement son interface au lieu de lancer une seconde console.

@@ -1088,6 +1088,7 @@ dependencies = [
  "axum",
  "axum-server",
  "clap",
+ "core-foundation",
  "futures-util",
  "libloading",
  "local-ip-address",

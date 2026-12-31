@@ -138,10 +138,12 @@ Dans les **Releases** du dépôt :
 |---|---|---|
 | Windows | `lumidmx-X.Y.Z-windows-x64-setup.exe` | assistant : menu Démarrer, raccourci bureau, règle de pare-feu (réseau privé) |
 | Linux (Debian, Ubuntu…) | `lumidmx_X.Y.Z_amd64.deb` | `sudo apt install ./lumidmx_X.Y.Z_amd64.deb`, puis « LumiDMX » dans le menu des applications |
-| macOS (Apple Silicon et Intel) | `lumidmx-X.Y.Z-macos-universal.dmg` | glisser LumiDMX dans Applications ; application non signée : clic droit › Ouvrir la 1re fois |
+| macOS (Apple Silicon et Intel) | `lumidmx-X.Y.Z-macos-universal.dmg` | glisser LumiDMX dans Applications ; à la 1re ouverture, macOS refuse : Réglages › Confidentialité et sécurité › « Ouvrir quand même » |
 
-La version macOS est en pause jusqu'à la 0.5 : prendre la
-[0.4.1](https://github.com/sebsegard/LumiDMX/releases/tag/v0.4.1).
+> **macOS : jamais testé sur un vrai Mac.** Le programme est compilé et ses tests passent sur les Mac de
+> GitHub, mais personne ne l'a encore essayé avec un Open DMX ou un contrôleur MIDI. Dernière version :
+> [0.4.1](https://github.com/sebsegard/LumiDMX/releases/tag/v0.4.1) ; la prochaine sera la 0.5. Vos retours
+> sont bienvenus dans les [issues](https://github.com/sebsegard/LumiDMX/issues).
 
 Le raccourci lance LumiDMX dans une fenêtre de console (le journal ; la fermer arrête LumiDMX) et
 ouvre l'interface dans le navigateur. Un second lancement ouvre simplement l'interface.
@@ -155,8 +157,9 @@ Selon le système :
 - **Linux** : Open DMX par le port série `/dev/ttyUSB0`, sans pilote à installer. Le `.deb` donne l'accès
   à l'interface ; avec l'archive portable, lancer une fois `sudo usermod -aG dialout $USER` puis
   redémarrer. Le message d'`apt` « Download is performed unsandboxed as root » est sans conséquence.
-- **macOS** : Open DMX : lancer avec `--output /dev/cu.usbserial-…` ; Art-Net et MIDI fonctionnent
-  directement.
+- **macOS** (jamais testé sur un vrai Mac) : jusqu'à la 0.4.1, l'Open DMX demande de lancer
+  `lumidmx-engine` avec `--output /dev/cu.usbserial-…` ; à partir de la 0.5, il est cherché tout seul.
+  macOS peut demander l'accès au micro (son en direct) et au réseau local (Art-Net, téléphone) : accepter.
 
 ### Archives portables
 Les releases contiennent aussi des archives (`.zip`, `.tar.gz`) : décompresser, lancer `lumidmx`

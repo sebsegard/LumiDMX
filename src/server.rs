@@ -47,6 +47,7 @@ pub struct NetInfo {
 impl NetInfo {
     pub fn new(ips: &[std::net::IpAddr], port: u16, https_port: Option<u16>, ca_der: Option<Vec<u8>>, launch: Option<crate::connect::Launch>) -> Self {
         let json = serde_json::json!({
+            "version": env!("CARGO_PKG_VERSION"),
             "ips": ips.iter().map(|i| i.to_string()).collect::<Vec<_>>(),
             "port": port,
             "httpsPort": https_port,

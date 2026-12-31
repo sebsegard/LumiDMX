@@ -33,10 +33,9 @@ jobs:
             name: windows-x64
           - os: ubuntu-22.04
             name: linux-x64
-          # macOS en pause jusqu'à la 0.5 (dernière version publiée : 0.4.1). Les étapes ci-dessous sont
-          # gardées ; pour reprendre, décommenter : un binaire universel (Apple Silicon + Intel).
-          # - os: macos-latest
-          #   name: macos-universal
+          # macOS : un binaire universel (Apple Silicon + Intel) dans une seule application.
+          - os: macos-latest
+            name: macos-universal
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -137,6 +136,13 @@ jobs:
         if: runner.os == 'macOS'
         run: packaging/macos/make-dmg.sh "$VERSION" target/release/lumidmx dist
 
+      - name: Essai de l'image disque macOS (démarrage, MIDI branché à chaud)
+        if: runner.os == 'macOS'
+        run: |
+          old=lumidmx-0.4.1-macos-universal
+          curl -fsSL "https://github.com/sebsegard/LumiDMX/releases/download/v0.4.1/$old.tar.gz" | tar xz -C /tmp
+          bash packaging/macos/test-dmg.sh dist/*.dmg "/tmp/$old/lumidmx"
+
       - uses: actions/upload-artifact@v4
         with:
           name: lumidmx-${{ env.VERSION }}-${{ matrix.name }}
@@ -153,8 +159,9 @@ jobs:
               Pour l'Open DMX, installer aussi le pilote FTDI D2XX (CDM).
             - **Linux** (Debian, Ubuntu…) : `sudo apt install ./lumidmx_…_amd64.deb`, puis « LumiDMX »
               dans le menu des applications. Open DMX : rien d'autre à installer.
-            - **macOS** : en pause jusqu'à la 0.5 ; utiliser la
-              [0.4.1](https://github.com/sebsegard/LumiDMX/releases/tag/v0.4.1).
+            - **macOS** (Apple Silicon et Intel) : **jamais testé sur un vrai Mac**, retours bienvenus. Ouvrir
+              le `.dmg`, glisser LumiDMX dans Applications et l'ouvrir ; macOS refuse la première fois :
+              Réglages › Confidentialité et sécurité › « Ouvrir quand même ».
 
             **Archives portables** (`.zip`, `.tar.gz`) : décompresser et lancer `lumidmx`, puis ouvrir
             http://localhost:8080.
