@@ -14,6 +14,8 @@ la synthèse des fonctions ; ce fichier détaille ce qui change d'une version à
   ♫ revient au tempo de « Son en direct » (grisé s'il est arrêté).
 - **Tempo de la musique** : la valeur de l'en-tête suit celle de « Son en direct » (elle restait figée), et la
   détection est plus sûre et plus stable. Un morceau très rapide (plus de 160 BPM) peut être donné à la moitié.
+- **Effets calés sur la musique** : leur vitesse reste régulière. Ils accéléraient ou ralentissaient par moments,
+  quand le temps entendu était recalculé ; le rattrapage est maintenant progressif (5 % au plus).
 - **Programmer** : fixtures rangées en blocs repliables, par groupe, modèle ou univers, avec recherche.
 - **Programmer, position** : quatre flèches pour un réglage fin (0,1°, 0,5° ou 2°, maintenir pour répéter) ;
   avec plusieurs lyres, chacune bouge depuis sa position. L'angle affiché tient compte de la zone.

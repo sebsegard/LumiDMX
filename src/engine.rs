@@ -596,6 +596,8 @@ struct SoundTrack {
     beats: u64,
     note_off: Vec<(u8, Instant)>,
     sent_at: Instant,
+    /// Dernière correction du temps des effets sur la musique.
+    follow_at: Instant,
 }
 
 /// Réglages des assistants IA propres au PC (data/mcp.json).
@@ -1997,7 +1999,7 @@ impl Engine {
             dirty,
             ai_lock: fs::read(data_dir.join("mcp.json")).ok().and_then(|b| serde_json::from_slice::<McpFile>(&b).ok()).unwrap_or_default().locked,
             sound_cfg: fs::read(data_dir.join("sound.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(),
-            sound_track: SoundTrack { cc: [0; 4], kicks: 0, beats: 0, note_off: vec![], sent_at: Instant::now() },
+            sound_track: SoundTrack { cc: [0; 4], kicks: 0, beats: 0, note_off: vec![], sent_at: Instant::now(), follow_at: Instant::now() },
             sound_devices: vec![],
             sound_outputs: vec![],
         };
@@ -2104,7 +2106,9 @@ impl Engine {
                 }
                 // Phase : rapproche doucement le compteur de temps du temps entendu.
                 let err = (snap.phase - s.fx.beat.rem_euclid(1.0) + 0.5).rem_euclid(1.0) - 0.5;
-                let shift = err * 0.2;
+                let dt = now.duration_since(s.sound_track.follow_at).as_secs_f64().min(0.1);
+                s.sound_track.follow_at = now;
+                let shift = crate::sound::follow_shift(err, dt, bpm as f64);
                 s.fx.beat += shift;
                 for e in &mut s.fx.effects {
                     e.phase += shift / e.params.beats as f64;
