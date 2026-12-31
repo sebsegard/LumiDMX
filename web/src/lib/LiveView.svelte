@@ -11,6 +11,7 @@
   // `playbackReleaseAll`, `liveLayout`, `livePageName`, `groupMaster` (masters de groupe).
   import Fader from './Fader.svelte';
   import LaunchArmed from './LaunchArmed.svelte';
+  import QueueIcon from './QueueIcon.svelte';
   import { dmx, cmd, live, type Playback, type PbState } from './dmx.svelte';
   import { PAGES, perPage, targetName, cueLabel } from './shows';
 
@@ -264,7 +265,7 @@
   <button
     class={['hold', { armed: isArmed(slot) }]}
     title={isArmed(slot) ? "Retirer de l'attente" : 'Mettre en attente : rien ne change avant « Lancer »'}
-    onclick={() => cmd({ t: 'playbackArm', slot, on: null })}>⏸ Attente</button>
+    onclick={() => cmd({ t: 'playbackArm', slot, on: null })}><QueueIcon /> Attente</button>
 {/snippet}
 
 {#snippet pad(slot: number, p: Playback | undefined, st: PbState | undefined)}

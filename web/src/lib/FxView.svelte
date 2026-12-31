@@ -5,6 +5,8 @@
   // `fxAllOff` / `fxStopAll` (par catégorie ou tout), `bpm` et `tap` (tempo).
   // Lit dmx.fx, dmx.bpm, dmx.beat (témoin de temps), dmx.selection, dmx.patch, dmx.groups.
   // Le réglage de chaque effet est délégué à FxMedallion.
+  import MusicButton from './MusicButton.svelte';
+  import { android } from './platform';
   import FxMedallion from './FxMedallion.svelte';
   import SceneFxCard from './SceneFxCard.svelte';
   import { dmx, cmd, type FxCategory, type FixtureView } from './dmx.svelte';
@@ -89,6 +91,7 @@
       <span class="unit">BPM</span>
       <button onclick={() => cmd({ t: 'bpm', bpm: dmx.bpm + 1 })}>+</button>
       <button class="tap" onpointerdown={() => cmd({ t: 'tap' })}>TAP</button>
+      {#if !android}<MusicButton />{/if}
     </div>
     <span class="spacer"></span>
     <button class="danger" disabled={!dmx.fx.some((e) => e.on)} onclick={() => cmd({ t: 'fxAllOff', category: null })}>

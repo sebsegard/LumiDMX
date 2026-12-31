@@ -10,6 +10,8 @@ la synthèse des fonctions ; ce fichier détaille ce qui change d'une version à
 - **Scènes** : boutons « Jouer », « Attente » et « Arrêter » sur les scènes, chasers et listes de cues ;
   « Charger » devient « Modifier ». Un élément absent du Live y est ajouté au premier emplacement libre.
 - **Live** : deux petits boutons sous chaque pad, « Flash » et « Attente » (plus besoin du clic droit).
+- **Tempo** (en-tête) : trois boutons séparés, TAP, musique (♫) et valeur du tempo. TAP reprend la main ;
+  ♫ revient au tempo de « Son en direct » (grisé s'il est arrêté).
 - **Programmer** : fixtures rangées en blocs repliables, par groupe, modèle ou univers, avec recherche.
 - **Programmer, position** : quatre flèches pour un réglage fin (0,1°, 0,5° ou 2°, maintenir pour répéter) ;
   avec plusieurs lyres, chacune bouge depuis sa position. L'angle affiché tient compte de la zone.

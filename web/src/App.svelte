@@ -25,6 +25,7 @@
   import { onKeyDown, onKeyUp } from './lib/keys';
   import RemoteApp from './lib/RemoteApp.svelte';
   import PhonePanel from './lib/PhonePanel.svelte';
+  import MusicButton from './lib/MusicButton.svelte';
   import QuickButtons from './lib/QuickButtons.svelte';
   import OutputPanel from './lib/OutputPanel.svelte';
   import ResetButton from './lib/ResetButton.svelte';
@@ -40,6 +41,7 @@
   const onPhone = !android && matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 820;
   let phonePanel = $state(false);
   let outputPanel = $state(false);
+  let musicTempo = $derived(dmx.sound.config.enabled && dmx.sound.config.follow);
   let usbState = $derived(!dmx.artnet.config.usb_enabled ? '' : dmx.output.connected ? 'ok' : 'err');
   let netState = $derived(!dmx.artnet.config.enabled ? '' : dmx.artnet.status.sending ? 'ok' : 'err');
   let outputsTitle = $derived(
@@ -124,12 +126,16 @@
     {/if}
   </button>
   <div class="spacer"></div>
-  <!-- Tempo des effets : tapez en rythme (le voyant clignote sur le temps). Réglage fin dans FX. -->
-  <button class="tap" title="Tapez en rythme pour régler le tempo des effets (réglage fin : onglet FX)" onpointerdown={() => cmd({ t: 'tap' })}>
-    <span class={['beat', { odd: dmx.beat % 2 === 1 }]}></span>
-    <b>TAP</b>
-    <span class="mono">{dmx.bpm.toFixed(0)}</span>
-  </button>
+  <!-- Tempo des effets : TAP à la main, ou la musique ; puis sa valeur et ce qui la donne. -->
+  <div class="tempo">
+    <button class="tap" title="Tapez en rythme pour régler le tempo des effets ; il ne suit alors plus la musique" onpointerdown={() => cmd({ t: 'tap' })}>TAP</button>
+    {#if !android}<MusicButton />{/if}
+    <button class="bpm" title={`Tempo des effets : ${dmx.bpm.toFixed(1)} BPM, ${musicTempo ? 'donné par la musique' : 'réglé à la main'} — réglage fin dans FX`} onclick={() => (tab = 'fx')}>
+      <span class={['beat', { odd: dmx.beat % 2 === 1 }]}></span>
+      <span class="mono">{dmx.bpm.toFixed(0)}</span>
+      <span class="from">{musicTempo ? '♫' : '☝'}</span>
+    </button>
+  </div>
   {#if dmx.master < 255}
     <!-- Le grand master n'a plus de fader ici (télécommande, MIDI) : témoin s'il est baissé. -->
     <button class="gm" title="Grand master baissé (télécommande ou MIDI) — cliquer pour le remettre à 100 %" onclick={() => cmd({ t: 'master', v: 255 })}>
@@ -307,15 +313,26 @@
     font-size: 12px;
     white-space: nowrap;
   }
+  .tempo {
+    display: flex;
+    flex: none;
+    gap: 3px;
+  }
   .tap {
+    touch-action: manipulation;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+  }
+  .bpm {
     display: flex;
     align-items: center;
-    gap: 7px;
-    flex: none;
-    touch-action: manipulation;
+    gap: 6px;
+    background: transparent;
   }
-  .tap b {
-    letter-spacing: 0.08em;
+  .from {
+    color: var(--accent);
+    font-size: 13px;
+    line-height: 1;
   }
   .tap:active {
     background: var(--accent);
@@ -379,6 +396,11 @@
       display: none;
     }
   }
+  @media (max-width: 1500px) {
+    .out > span:not(.dot) {
+      display: none;
+    }
+  }
   @media (max-width: 1450px) {
     header {
       gap: 8px;
@@ -393,9 +415,6 @@
       gap: 6px;
       padding: 6px 8px;
     }
-    .out > span:not(.dot) {
-      display: none;
-    }
     header :global(button) {
       padding: 6px 8px;
       font-size: 13px;
@@ -409,7 +428,7 @@
       gap: 6px;
       padding: 6px 8px;
     }
-    .tap .mono {
+    .bpm .from {
       display: none;
     }
   }

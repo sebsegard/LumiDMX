@@ -2065,6 +2065,21 @@ impl Engine {
 
     /// Son en direct (appelé à chaque image) : suivi du tempo, puis messages du contrôleur
     /// virtuel « Son » vers les actions affectées (onglet MIDI), et état pour l'interface.
+    /// Tempo réglé à la main (TAP, BPM) : il ne suit plus la musique, jusqu'à nouvel ordre.
+    fn manual_tempo(&self, s: &mut State, evs: &mut Vec<Event>) {
+        if s.sound_cfg.enabled && s.sound_cfg.follow {
+            s.sound_cfg.follow = false;
+            self.save_sound(s);
+            evs.push(sound_event(s));
+        }
+    }
+
+    fn save_sound(&self, s: &State) {
+        if let Err(e) = fs::write(self.data_dir.join("sound.json"), serde_json::to_vec_pretty(&s.sound_cfg).unwrap_or_default()) {
+            tracing::error!("data/sound.json : {e}");
+        }
+    }
+
     fn sound_tick(&self) {
         let st = self.sound.status();
         let now = Instant::now();
@@ -2717,6 +2732,7 @@ impl Engine {
                 evs.push(fx_event(s));
             }
             Command::Bpm { bpm } => {
+                self.manual_tempo(s, &mut evs);
                 s.fx.set_bpm(bpm);
                 evs.push(fx_event(s));
             }
@@ -2768,6 +2784,7 @@ impl Engine {
                 evs.push(Event::KeyMaps { keys: s.show.midi.keys.clone() });
             }
             Command::Tap => {
+                self.manual_tempo(s, &mut evs);
                 s.fx.tap(Instant::now());
                 evs.push(fx_event(s));
             }
@@ -2952,11 +2969,9 @@ impl Engine {
             }
             Command::SoundSet { mut config } => {
                 config.gain = if config.gain.is_finite() { config.gain.clamp(0.2, 5.0) } else { 1.0 };
-                if let Err(e) = fs::write(self.data_dir.join("sound.json"), serde_json::to_vec_pretty(&config).unwrap_or_default()) {
-                    tracing::error!("data/sound.json : {e}");
-                }
                 self.sound.configure(&config);
                 s.sound_cfg = config;
+                self.save_sound(s);
                 evs.push(sound_event(s));
             }
             Command::SoundScan => {
@@ -4777,6 +4792,20 @@ mod tests {
         }
         e.midi_msg(&dev, MsgKind::Note, 0, 36, 0, false);
         assert!(e.state.lock().unwrap().quick_on.is_empty(), "fin du kick → blinder relâché (maintenu)");
+    }
+
+    /// TAP ou BPM réglé à la main : la musique ne donne plus le tempo.
+    #[test]
+    fn manual_tempo_stops_following() {
+        let (e, _, _) = rig();
+        let follow = || e.state.lock().unwrap().sound_cfg.follow;
+        for (enabled, cmd, expect) in [(true, Command::Tap, false), (false, Command::Tap, true), (true, Command::Bpm { bpm: 90.0 }, false)] {
+            // Réglage posé directement : le test n'ouvre pas de carte son.
+            e.state.lock().unwrap().sound_cfg = crate::sound::SoundConfig { enabled, follow: true, ..Default::default() };
+            e.apply(cmd).unwrap();
+            assert_eq!(follow(), expect);
+        }
+        assert_eq!(e.state.lock().unwrap().fx.bpm, 90.0);
     }
 
     /// Reset : tout s'arrête, puis la scène de départ joue par son playback.

@@ -12,6 +12,7 @@
   import { MODE_LABEL, assignToFreeSlot, programmerEmpty, sceneName, recordScene, nothingToRecord, askWithFx, playingScenes, captureScene } from './shows';
   import SaveCurrent from './SaveCurrent.svelte';
   import LaunchArmed from './LaunchArmed.svelte';
+  import QueueIcon from './QueueIcon.svelte';
   import CueListEditor from './CueListEditor.svelte';
 
   /** Liste de cues en cours de modification (éditeur de droite). */
@@ -221,7 +222,7 @@
   <button
     class={['hold', { armed: isWaiting(target) }]}
     onclick={() => cmd({ t: 'targetArm', target, on: !isWaiting(target) })}
-    title={isWaiting(target) ? "Retirer de l'attente" : `Mettre en attente : partira avec « Lancer », qui éteint le reste${placed(target)}`}>⏸ {isWaiting(target) ? 'En attente' : 'Attente'}</button>
+    title={isWaiting(target) ? "Retirer de l'attente" : `Mettre en attente : partira avec « Lancer », qui éteint le reste${placed(target)}`}><QueueIcon /> {isWaiting(target) ? 'En attente' : 'Attente'}</button>
 {/snippet}
 
 {#snippet moveSelect(kind: 'scene' | 'chaser' | 'cueList', id: number, folder: string)}

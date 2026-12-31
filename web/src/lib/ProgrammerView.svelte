@@ -238,8 +238,7 @@
               oncancel={() => (zoneEdit = false)}
             />
           {:else}
-            <div class="posrow">
-            <div class="xy">
+
             <XYPad
               x={value16(posF, 'pan')}
               y={value16(posF, 'tilt')}
@@ -252,9 +251,7 @@
                 live('tilt', { t: 'progAttr', attr: 'tilt', v: y });
               }}
             />
-            </div>
             <PosNudge />
-            </div>
             {#if posF.panRange || posF.tiltRange}
               <p class="zone" title="Le pad couvre la zone, pas la course complète">
                 Zone : pan {zoneText(posF.panRange)} · tilt {zoneText(posF.tiltRange)}              </p>
@@ -383,13 +380,7 @@
     color: #ff8a8d;
     font-weight: 600;
   }
-  .posrow {
-    display: flex;
-    gap: 14px;
-  }
-  .xy {
-    width: 200px;
-  }
+
   .panels {
     display: flex;
     flex-wrap: wrap;

@@ -13,8 +13,7 @@
 
   const SORTS: [Sort, string][] = [['group', 'Groupe'], ['model', 'Modèle'], ['universe', 'Univers']];
   const KEY = 'lumidmx.picker';
-  /** Au-delà, les blocs sont repliés au premier affichage. */
-  const MANY = 24;
+
   const stored = ((): { sort?: Sort; open?: Record<string, boolean> } => {
     try {
       return JSON.parse(localStorage.getItem(KEY) ?? '{}') ?? {};
@@ -24,7 +23,7 @@
   })();
 
   let sort = $state<Sort>(stored.sort ?? 'group');
-  /** Blocs dépliés ou repliés à la main ; absents : selon le nombre de fixtures. */
+  /** Blocs dépliés à la main ; les autres sont repliés. */
   let open = $state<Record<string, boolean>>(stored.open ?? {});
   let query = $state('');
   $effect(() => localStorage.setItem(KEY, JSON.stringify({ sort, open })));
@@ -62,7 +61,7 @@
     return out;
   });
 
-  const isOpen = (b: Block) => words.length > 0 || (open[b.key] ?? dmx.patch.length <= MANY);
+  const isOpen = (b: Block) => words.length > 0 || (open[b.key] ?? false);
   let anyOpen = $derived(blocks.some(isOpen));
   function foldAll(v: boolean) {
     open = { ...open, ...Object.fromEntries(blocks.map((b) => [b.key, v])) };

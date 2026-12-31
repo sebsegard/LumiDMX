@@ -10,6 +10,7 @@
   // Le Programmer et la vue 3D (RemoteViz, chargée à la demande) sont réutilisés.
   // Téléphone : onglets en bas ; tablette en largeur : deux colonnes. Choix mémorisés
   // dans localStorage (propres à l'appareil).
+  import MusicButton from './MusicButton.svelte';
   import { dmx, cmd, live, type Playback, type PbState } from './dmx.svelte';
   import { PAGES, perPage, targetName, cueLabel } from './shows';
   import { CATEGORIES, SHAPE_LABEL } from './fxshapes';
@@ -199,6 +200,7 @@
         <div class="bpm"><span class={['beat', { on: dmx.beat % 2 === 0 }]}></span><b>{Math.round(dmx.bpm)}</b> BPM</div>
         <button class="pm" onclick={() => bpm(1)} aria-label="BPM plus">+</button>
         <button class="tap" onpointerdown={() => (cmd({ t: 'tap' }), buzz(8))}>TAP</button>
+        <MusicButton remote />
       </section>
       {#each CATEGORIES as c}
         <section class="fxcat">
@@ -514,7 +516,7 @@
   }
   .tempo {
     display: grid;
-    grid-template-columns: 52px 1fr 52px 1.2fr;
+    grid-template-columns: 52px 1fr 52px 1.2fr 54px;
     gap: 8px;
     align-items: stretch;
   }

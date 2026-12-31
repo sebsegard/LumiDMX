@@ -58,21 +58,18 @@
 <style>
   .nudge {
     display: flex;
-    flex-direction: column;
     align-items: center;
-    justify-content: center;
-    gap: 14px;
+    justify-content: space-between;
+    gap: 8px;
   }
   .cross {
     display: grid;
-    grid-template: '. up .' 38px 'left . right' 38px '. down .' 38px / 44px 26px 44px;
+    grid-template: '. up .' 26px 'left down right' 26px / 30px 30px 30px;
     gap: 3px;
-    justify-items: center;
   }
   .cross button {
-    width: 44px;
-    height: 38px;
     padding: 0;
+    font-size: 10px;
     touch-action: none;
     user-select: none;
   }
@@ -82,14 +79,11 @@
   }
   .steps {
     display: flex;
-    align-items: center;
-    gap: 4px;
-    font-size: 12px;
-    color: var(--muted);
+    gap: 3px;
   }
   .steps button {
-    padding: 5px 7px;
-    font-size: 12px;
+    padding: 4px 5px;
+    font-size: 11px;
   }
   .steps .sel {
     background: var(--accent);
