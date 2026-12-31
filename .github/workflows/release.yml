@@ -122,9 +122,16 @@ jobs:
           cargo deb --no-build --deb-version "${VERSION//-/\~}" --output dist/
           ls -l dist
 
-      - name: Essai du paquet Linux (installation, démarrage, MIDI)
+      - name: Essai du paquet Linux (installation, démarrage)
         if: runner.os == 'Linux'
         run: bash packaging/linux/test-deb.sh dist/*.deb
+
+      - name: Essai du MIDI sous Linux (machine virtuelle)
+        if: runner.os == 'Linux'
+        run: |
+          old=lumidmx-0.4.1-linux-x64
+          curl -fsSL "https://github.com/sebsegard/LumiDMX/releases/download/v0.4.1/$old.tar.gz" | tar xz -C /tmp
+          bash packaging/linux/test-midi.sh "$PWD/target/release/lumidmx" "/tmp/$old/lumidmx"
 
       - name: Application et image disque macOS (.dmg)
         if: runner.os == 'macOS'

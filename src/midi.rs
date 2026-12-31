@@ -40,7 +40,9 @@ pub fn spawn(engine: Arc<Engine>) {
             let mut outputs: Vec<(String, String, MidiOutputConnection)> = Vec::new();
             let mut last_scan: Option<Instant> = None;
             loop {
-                if last_scan.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
+                // Linux sans séquenceur ALSA : ne rien chercher (ALSA écrirait une erreur à chaque fois).
+                let midi = !cfg!(target_os = "linux") || std::path::Path::new("/dev/snd/seq").exists();
+                if midi && last_scan.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
                     last_scan = Some(Instant::now());
                     scan_inputs(&engine, &mut inputs);
                     scan_outputs(&mut outputs);
