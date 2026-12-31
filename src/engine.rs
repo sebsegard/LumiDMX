@@ -2788,7 +2788,7 @@ impl Engine {
                 evs.push(Event::ArtNetNodes { nodes: vec![], searching: true });
                 let tx = self.tx.clone();
                 std::thread::spawn(move || {
-                    let ips = crate::tls::local_ips();
+                    let ips = crate::net::local_ips();
                     let ev = match crate::dmx::artnet::discover(&ips, Duration::from_millis(2500)) {
                         Ok(nodes) => Event::ArtNetNodes { nodes, searching: false },
                         Err(msg) => {

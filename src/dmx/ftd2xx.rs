@@ -24,7 +24,7 @@ const FT_OK: Status = 0;
 
 #[cfg(windows)]
 const LIB_NAMES: &[&str] = &["ftd2xx.dll"];
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 const LIB_NAMES: &[&str] = &["libftd2xx.so", "libftd2xx.so.1"];
 #[cfg(target_os = "macos")]
 const LIB_NAMES: &[&str] = &["libftd2xx.dylib"];

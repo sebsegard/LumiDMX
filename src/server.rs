@@ -63,7 +63,7 @@ pub fn router(engine: Arc<Engine>, net: NetInfo) -> Router {
     let info = net.clone();
     let ca = net.ca_der.clone();
     let (launch, launch2) = (net.launch.clone(), net.launch);
-    Router::new()
+    let router = Router::new()
         .route("/api/info", get(move || async move { Json(info.json.clone()) }))
         // Autorité locale à installer sur le téléphone pour que l'HTTPS soit reconnu (voir tls.rs).
         .route(
@@ -96,6 +96,15 @@ pub fn router(engine: Arc<Engine>, net: NetInfo) -> Router {
         // Musiques des timelines (jusqu'à 200 Mo).
         .route("/api/audio/upload", post(audio_upload).layer(axum::extract::DefaultBodyLimit::max(200 * 1024 * 1024)))
         .route("/audio/{name}", get(audio_file))
+        .fallback(static_handler);
+    // Pas d'assistant IA sur Android : ni réglages à modifier, ni serveur MCP ouvert aux autres applications.
+    #[cfg(target_os = "android")]
+    let router = {
+        let _ = (launch, launch2);
+        router
+    };
+    #[cfg(not(target_os = "android"))]
+    let router = router
         // Branchement des assistants IA : modifie des réglages de ce PC, donc réservé à ce PC.
         .route(
             "/api/assistants",
@@ -103,9 +112,8 @@ pub fn router(engine: Arc<Engine>, net: NetInfo) -> Router {
                 .post(move |Query(q): Query<HashMap<String, String>>, peer, headers| assistants(launch2, Some(q), peer, headers)),
         )
         // Serveur MCP pour les assistants IA (connexions locales uniquement, voir mcp.rs).
-        .route("/mcp", post(crate::mcp::http).get(|| async { StatusCode::METHOD_NOT_ALLOWED }))
-        .fallback(static_handler)
-        .with_state(engine)
+        .route("/mcp", post(crate::mcp::http).get(|| async { StatusCode::METHOD_NOT_ALLOWED }));
+    router.with_state(engine)
 }
 
 /// Fichiers de l'interface. Un chemin inconnu renvoie `index.html` (application d'une seule page).

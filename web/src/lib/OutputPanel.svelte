@@ -5,6 +5,8 @@
   // (recherche des nœuds sur le réseau). Le moteur gère seul la reconnexion USB.
   import { dmx, cmd, type ArtNetConfig, type ArtNode } from './dmx.svelte';
 
+  import { android, thisDevice } from './platform';
+
   let { onclose }: { onclose: () => void } = $props();
 
   // Copie locale éditable ; resynchronisée quand le moteur confirme.
@@ -46,6 +48,7 @@
     <button onclick={onclose} aria-label="Fermer">✕</button>
   </header>
 
+  {#if !android}
   <section>
     <h3><span class={['dot', dmx.output.connected ? 'ok' : 'err']}></span>Interface USB (OpenDMX)</h3>
     {#if dmx.output.connected}
@@ -65,6 +68,7 @@
       </div>
     {/if}
   </section>
+  {/if}
 
   <section>
     <h3>
@@ -72,7 +76,7 @@
       <label class="switch"><input type="checkbox" checked={cfg.enabled} onchange={(e) => send({ enabled: e.currentTarget.checked })} /> Activé</label>
     </h3>
     <p class="muted">
-      Envoie {dmx.universes > 1 ? `les ${dmx.universes} univers du projet` : "l'univers"} en même temps que l'interface USB, vers un nœud Art-Net (boîtier réseau → DMX) ou des projecteurs compatibles.
+      Envoie {dmx.universes > 1 ? `les ${dmx.universes} univers du projet` : "l'univers"}{android ? '' : " en même temps que l'interface USB"}, vers un nœud Art-Net (boîtier réseau → DMX) ou des projecteurs compatibles.
     </p>
     {#if cfg.enabled}
       <p class={dmx.artnet.status.error ? 'err' : 'ok'}>
@@ -126,10 +130,12 @@
         </tbody>
       </table>
     {:else if dmx.artnetNodes.done}
-      <p class="muted small">Aucun nœud n'a répondu. Vérifiez que le PC est sur le même réseau que le nœud (câble ou Wi-Fi) et que le pare-feu Windows autorise LumiDMX (UDP 6454).</p>
+      <p class="muted small">Aucun nœud n'a répondu. {android
+          ? 'Vérifiez que la tablette est sur le même Wi-Fi que le nœud.'
+          : 'Vérifiez que le PC est sur le même réseau que le nœud (câble ou Wi-Fi) et que le pare-feu Windows autorise LumiDMX (UDP 6454).'}</p>
     {/if}
   </section>
-  <p class="muted small">Réglages enregistrés sur ce PC (pas dans le projet).</p>
+  <p class="muted small">Réglages enregistrés sur {thisDevice} (pas dans le projet).</p>
 </div>
 
 <style>

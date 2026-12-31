@@ -28,6 +28,7 @@
   import QuickButtons from './lib/QuickButtons.svelte';
   import OutputPanel from './lib/OutputPanel.svelte';
   import ResetButton from './lib/ResetButton.svelte';
+  import { android } from './lib/platform';
 
   connect();
 
@@ -36,12 +37,12 @@
   /** Télécommande tactile (/?remote, ou application installée). */
   const remote = new URLSearchParams(location.search).has('remote');
   /** Interface complète ouverte sur un téléphone : on propose la télécommande. */
-  const onPhone = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 820;
+  const onPhone = !android && matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 820;
   let phonePanel = $state(false);
   let outputPanel = $state(false);
   let artnetOk = $derived(dmx.artnet.config.enabled && dmx.artnet.status.sending);
 
-  const TABS = [
+  const ALL_TABS = [
     ['projet', 'Projet'],
     ['live', 'Live'],
     ['fx', 'FX'],
@@ -53,7 +54,8 @@
     ['plateau', '3D'],
     ['midi', 'MIDI ⌨'],
   ] as const;
-  type Tab = (typeof TABS)[number][0];
+  type Tab = (typeof ALL_TABS)[number][0];
+  const TABS = ALL_TABS.filter(([k]) => !(android && k === 'midi'));
 
   const fromHash = (): Tab | null => {
     const h = location.hash.slice(1);
@@ -104,12 +106,14 @@
       <button class={['tab', { on: tab === k }]} onclick={() => (tab = k)}>{label}</button>
     {/each}
   </nav>
-  <button class="status" title="Sorties DMX (USB, Art-Net) — {dmx.output.error ?? dmx.output.device}" onclick={() => (outputPanel = true)}>
+  <button class="status" title={android ? 'Sortie Art-Net' : `Sorties DMX (USB, Art-Net) — ${dmx.output.error ?? dmx.output.device}`} onclick={() => (outputPanel = true)}>
     <span class={['dot', { ok: dmx.online }]} title={dmx.online ? 'Moteur connecté' : 'Moteur déconnecté'}></span>
-    <span class={['dot', dmx.output.connected || artnetOk ? 'ok' : 'err']}></span>
+    <span class={['dot', (dmx.output.connected && !android) || artnetOk ? 'ok' : 'err']}></span>
     {#if !dmx.online}
       <span class="error">Moteur déconnecté</span>
-    {:else if dmx.output.connected}
+    {:else if android && !artnetOk}
+      <span class="error">{dmx.artnet.config.enabled ? (dmx.artnet.status.error ?? 'Art-Net…') : 'Art-Net arrêté'}</span>
+    {:else if dmx.output.connected && !android}
       <span>DMX {dmx.output.fps.toFixed(0)} Hz{artnetOk ? ' + Art-Net' : ''}</span>
     {:else if artnetOk}
       <span>Art-Net</span>
@@ -135,7 +139,7 @@
   <button class={['danger', { on: dmx.blackout }]} onclick={() => cmd({ t: 'blackout', on: !dmx.blackout })}>
     Blackout
   </button>
-  <button class="phone" title="Télécommande sur téléphone (QR code)" onclick={() => (phonePanel = true)}>📱</button>
+  {#if !android}<button class="phone" title="Télécommande sur téléphone (QR code)" onclick={() => (phonePanel = true)}>📱</button>{/if}
 </header>
 {#if phonePanel}<PhonePanel onclose={() => (phonePanel = false)} />{/if}
 {#if outputPanel}<OutputPanel onclose={() => (outputPanel = false)} />{/if}

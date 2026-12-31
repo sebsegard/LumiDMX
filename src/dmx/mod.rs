@@ -14,7 +14,21 @@
 
 pub mod artnet;
 pub mod ftd2xx;
+#[cfg(not(target_os = "android"))]
 pub mod serial;
+/// Android : pas de port série (ni d'interface USB).
+#[cfg(target_os = "android")]
+mod serial {
+    pub struct SerialDmx;
+    impl SerialDmx {
+        pub fn open(_: &str) -> Result<super::NullPort, String> {
+            Err("pas de port série sur Android".into())
+        }
+    }
+    pub fn candidates() -> Vec<String> {
+        Vec::new()
+    }
+}
 
 use crate::engine::{Engine, OutputStatus, CHANNELS, UNIVERSE};
 use artnet::{ArtNetSender, ArtNetStatus};

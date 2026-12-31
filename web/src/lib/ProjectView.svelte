@@ -4,6 +4,7 @@
   // project.ts (commandes projectSave / projectNew / projectOpen / projectDelete).
   // Export et import passent par HTTP (/api/project/export, /api/project/import) : un paquet
   // .lumidmx contient le projet, ses fixtures, ses musiques, ses gobos et ses formes 3D.
+  import { android } from './platform';
   import { dmx, cmd } from './dmx.svelte';
   import { saveProject, newProject, openProject, deleteProject, importProject, confirmDiscard, packageContents, describe } from './project';
 
@@ -169,6 +170,7 @@
     </p>
   </section>
 
+  {#if !android}
   <section class="current"><AssistantPanel /></section>
 
   <section class="current">
@@ -190,6 +192,7 @@
     </p>
   </section>
 
+  {/if}
   <section class="list">
     <h3>Projets enregistrés <span class="count">{dmx.projects.length}</span></h3>
     {#if dmx.projects.length === 0}
