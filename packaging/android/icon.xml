@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background>
+        <color android:color="#F5A623" />
+    </background>
+    <foreground>
+        <inset android:drawable="@drawable/logo" android:inset="26%" />
+    </foreground>
+</adaptive-icon>

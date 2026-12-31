@@ -1,6 +1,6 @@
 {
   "name": "LumiDMX — télécommande",
-  "short_name": "LumiDMX",
+  "short_name": "Télécommande",
   "description": "Télécommande de la console lumière LumiDMX (même Wi-Fi)",
   "lang": "fr",
   "start_url": "/?remote",

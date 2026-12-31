@@ -47,8 +47,10 @@ CIBLES
 IFS=. read -r a b c <<<"${version%%-*}"
 code=$((a * 10000 + b * 100 + c))
 
-mkdir -p "$work/res/drawable" "$work/classes"
-cp web/public/icons/icon-512.png "$work/res/drawable/icon.png"
+# Icône : celle de LumiDMX sur fond orange, pour la distinguer de la télécommande (fond noir).
+mkdir -p "$work/res/drawable-nodpi" "$work/res/drawable" "$work/classes"
+cp web/public/icons/icon-512.png "$work/res/drawable-nodpi/logo.png"
+cp "$here/icon.xml" "$work/res/drawable/icon.xml"
 "$tools/aapt2" compile --dir "$work/res" -o "$work/res.zip"
 "$tools/aapt2" link -I "$platform/android.jar" --manifest "$here/AndroidManifest.xml" \
     --version-code "$code" --version-name "$version" -o "$work/base.apk" "$work/res.zip"

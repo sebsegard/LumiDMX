@@ -113,7 +113,12 @@ PowerShell (Windows). Rafraîchir le PATH si cargo / node introuvables :
 - Empaquetage : `packaging/windows/lumidmx.iss` (Inno Setup, raccourcis `--open`, pare-feu),
   `packaging/linux/lumidmx.desktop` + `[package.metadata.deb]` dans `Cargo.toml` (cargo-deb),
   `packaging/macos/make-dmg.sh` (LumiDMX.app qui lance le moteur dans Terminal, puis .dmg).
-- Dossier de données par défaut (`default_data_dir` dans `main.rs`) : `./data` ou `data/` à côté de
+- Application Android (prototype) : `packaging/android/` (Java, `make-apk.sh` sans Gradle, essai dans un
+  émulateur), workflow `android.yml`. Le moteur est la même bibliothèque (`src/lib.rs`), démarrée par
+  `src/android.rs` au lieu de `src/desktop.rs` ; ni USB, ni MIDI, ni télécommande, ni IA : Art-Net seul.
+  Côté interface : `web/src/lib/platform.ts`. Nom « Console LumiDMX », à ne pas confondre avec la
+  télécommande installable (« Télécommande »).
+- Dossier de données par défaut (`default_data_dir` dans `desktop.rs`) : `./data` ou `data/` à côté de
   l'exécutable s'il existe (portable, cas du PC de développement), sinon le dossier utilisateur
   (`%LOCALAPPDATA%\LumiDMX`, `~/.local/share/lumidmx`, `~/Library/Application Support/LumiDMX`).
 - `--open` ouvre le navigateur ; si le port est déjà pris (LumiDMX déjà lancé), ouvre l'interface
