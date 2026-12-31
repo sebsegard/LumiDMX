@@ -40,7 +40,15 @@
   const onPhone = !android && matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 820;
   let phonePanel = $state(false);
   let outputPanel = $state(false);
-  let artnetOk = $derived(dmx.artnet.config.enabled && dmx.artnet.status.sending);
+  let usbState = $derived(!dmx.artnet.config.usb_enabled ? '' : dmx.output.connected ? 'ok' : 'err');
+  let netState = $derived(!dmx.artnet.config.enabled ? '' : dmx.artnet.status.sending ? 'ok' : 'err');
+  let outputsTitle = $derived(
+    [
+      ...(android ? [] : [`USB : ${usbState === 'ok' ? `${dmx.output.device}, ${dmx.output.fps.toFixed(0)} trames/s` : usbState ? (dmx.output.error ?? 'en attente') : 'désactivée'}`]),
+      `Art-Net : ${netState === 'ok' ? 'envoi en cours' : netState ? (dmx.artnet.status.error ?? 'démarrage') : 'désactivé'}`,
+      'Cliquer pour activer, désactiver ou régler les sorties',
+    ].join('\n')
+  );
 
   const ALL_TABS = [
     ['projet', 'Projet'],
@@ -106,19 +114,13 @@
       <button class={['tab', { on: tab === k }]} onclick={() => (tab = k)}>{label}</button>
     {/each}
   </nav>
-  <button class="status" title={android ? 'Sortie Art-Net' : `Sorties DMX (USB, Art-Net) — ${dmx.output.error ?? dmx.output.device}`} onclick={() => (outputPanel = true)}>
-    <span class={['dot', { ok: dmx.online }]} title={dmx.online ? 'Moteur connecté' : 'Moteur déconnecté'}></span>
-    <span class={['dot', (dmx.output.connected && !android) || artnetOk ? 'ok' : 'err']}></span>
+  <!-- Un voyant par sortie : gris = désactivée, vert = envoie, orange = activée mais en défaut. -->
+  <button class="status" title={outputsTitle} onclick={() => (outputPanel = true)}>
     {#if !dmx.online}
-      <span class="error">Moteur déconnecté</span>
-    {:else if android && !artnetOk}
-      <span class="error">{dmx.artnet.config.enabled ? (dmx.artnet.status.error ?? 'Art-Net…') : 'Art-Net arrêté'}</span>
-    {:else if dmx.output.connected && !android}
-      <span>DMX {dmx.output.fps.toFixed(0)} Hz{artnetOk ? ' + Art-Net' : ''}</span>
-    {:else if artnetOk}
-      <span>Art-Net</span>
+      <span class="dot err"></span><span class="error">Moteur déconnecté</span>
     {:else}
-      <span class="error">DMX : {dmx.artnet.config.enabled ? (dmx.artnet.status.error ?? 'Art-Net…') : (dmx.output.error ?? 'en attente')}</span>
+      {#if !android}<span class="out"><span class={['dot', usbState]}></span><span>USB</span></span>{/if}
+      <span class="out"><span class={['dot', netState]}></span><span>Art-Net</span></span>
     {/if}
   </button>
   <div class="spacer"></div>
@@ -270,8 +272,27 @@
     background: var(--muted);
     flex: none;
   }
+  .out {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .out + .out {
+    margin-left: 4px;
+  }
   .dot.ok {
     background: var(--ok);
+    animation: sending 1.6s ease-in-out infinite;
+  }
+  @keyframes sending {
+    50% {
+      opacity: 0.45;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .dot.ok {
+      animation: none;
+    }
   }
   .dot.err {
     background: var(--warn);
@@ -362,9 +383,6 @@
     header {
       gap: 8px;
     }
-    .status > span:not(.dot) {
-      display: none;
-    }
     .tab {
       padding: 7px 8px;
     }
@@ -374,6 +392,9 @@
     header {
       gap: 6px;
       padding: 6px 8px;
+    }
+    .out > span:not(.dot) {
+      display: none;
     }
     header :global(button) {
       padding: 6px 8px;

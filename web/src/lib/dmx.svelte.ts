@@ -52,7 +52,7 @@ export interface StageObject { id: number; kind: string; name: string; pos: Vec3
 export interface FixturePlace { fixture: number; pos: Vec3; rot: Vec3; beam?: number; lumens?: number }
 export interface Stage { room: Vec3; haze: number; objects: StageObject[]; fixtures: FixturePlace[]; nextId: number }
 export interface OutputStatus { connected: boolean; device: string; fps: number; error: string | null }
-export interface ArtNetConfig { enabled: boolean; target: string; universe: number; usb_universe: number }
+export interface ArtNetConfig { enabled: boolean; target: string; universe: number; usb_universe: number; usb_enabled: boolean }
 export interface ArtNetStatus { sending: boolean; error: string | null }
 export interface ArtNode { ip: string; name: string; long_name: string; universes: number[] }
 export interface ProjectInfo { name: string; modified: number; fixtures: number }
@@ -162,7 +162,7 @@ export const dmx = $state({
   blackout: false,
   online: false,
   output: { connected: false, device: '', fps: 0, error: null } as OutputStatus,
-  artnet: { config: { enabled: false, target: 'broadcast', universe: 0, usb_universe: 0 } as ArtNetConfig, status: { sending: false, error: null } as ArtNetStatus },
+  artnet: { config: { enabled: false, target: 'broadcast', universe: 0, usb_universe: 0, usb_enabled: true } as ArtNetConfig, status: { sending: false, error: null } as ArtNetStatus },
   artnetNodes: { nodes: [] as ArtNode[], searching: false, done: false },
   patch: [] as FixtureView[],
   groups: [] as Group[],
@@ -193,7 +193,7 @@ export const dmx = $state({
   /** Scène (ou chaser) jouée par le bouton Reset (null : noir). */
   startTarget: null as Target | null,
   /** Son en direct : réglages (propres au PC), entrées audio, analyse (~10 Hz quand actif). */
-  sound: { config: { enabled: false, device: null as string | null, follow: false, gain: 1 }, devices: [] as string[] },
+  sound: { config: { enabled: false, device: null as string | null, output: false, follow: false, gain: 1 }, devices: [] as string[], outputs: [] as string[] },
   soundStatus: { device: null as string | null, error: null as string | null, levels: [0, 0, 0, 0], bpm: null as number | null, confidence: 0 },
   /** Presets (palettes) du projet. */
   presets: [] as Preset[],
@@ -307,7 +307,7 @@ export function connect() {
       case 'presets': dmx.presets = m.presets; break;
       case 'cueLists': dmx.cuelists = m.cuelists; break;
       case 'progRefs': dmx.progRefs = m.refs; break;
-      case 'soundConfig': dmx.sound = { config: m.config, devices: m.devices }; break;
+      case 'soundConfig': dmx.sound = { config: m.config, devices: m.devices, outputs: m.outputs }; break;
       case 'sound': { const { t: _t, ...st } = m; dmx.soundStatus = st; break; }
       // `at` horodate la réception : les vues extrapolent la position de lecture entre deux messages.
       case 'transport': { const { t: _t, ...tr } = m; dmx.transport = { ...tr, at: performance.now() }; break; }

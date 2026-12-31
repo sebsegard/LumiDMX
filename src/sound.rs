@@ -1,5 +1,5 @@
-//! Son en direct : une entrée audio (micro, entrée ligne, sortie de la table de mixage) analysée
-//! en temps réel pour jouer sans timeline préparée.
+//! Son en direct : une entrée audio (micro, entrée ligne, sortie de la table de mixage) ou le son
+//! que joue le PC lui-même, analysés en temps réel pour jouer sans timeline préparée.
 //!
 //! - [`Analyzer`] (sans périphérique, testable) : niveau global et bandes (graves, médiums,
 //!   aigus) normalisés, détection des coups de grosse caisse (« kick »), tempo et phase du temps.
@@ -9,6 +9,12 @@
 //!   - il transforme les bandes, le kick et le temps en messages d'un contrôleur virtuel
 //!     « Son (entrée audio) », affectables aux mêmes actions que le MIDI (onglet MIDI).
 //!
+//! Écouter une sortie du PC : sous Windows, WASAPI le permet directement (« loopback », ouvert par
+//! cpal quand on demande un flux d'entrée sur un périphérique de sortie). Sous Linux, l'entrée
+//! « moniteur » du serveur de son (PulseAudio ou PipeWire) est lue par `parec`, car ALSA ne la
+//! propose pas. macOS n'offre rien d'équivalent : il faut un périphérique virtuel (BlackHole…),
+//! qui apparaît alors parmi les entrées.
+//!
 //! Le tempo vient de l'autocorrélation de l'enveloppe des attaques sur les 6 dernières secondes,
 //! pondérée autour de 120 BPM, puis stabilisée (médiane des dernières estimations) ; la phase,
 //! d'un peigne aligné sur les attaques. Rien n'est envoyé tant que la confiance est faible.
@@ -17,9 +23,11 @@ use crate::ai::audio::Biquad;
 use rodio::cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
+use std::io::Read;
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Nom du contrôleur virtuel dans les mappings MIDI.
 pub const DEVICE: &str = "Son (entrée audio)";
@@ -41,9 +49,12 @@ const BPM_MAX: f64 = 200.0;
 pub struct SoundConfig {
     #[serde(default)]
     pub enabled: bool,
-    /// Entrée audio (None : celle par défaut du système).
+    /// Entrée ou sortie audio (None : celle par défaut du système).
     #[serde(default)]
     pub device: Option<String>,
+    /// Écouter une sortie du PC (ce qu'il joue) au lieu d'une entrée.
+    #[serde(default)]
+    pub output: bool,
     /// Caler le tempo des effets sur le tempo détecté (hors timeline avec tempo).
     #[serde(default)]
     pub follow: bool,
@@ -58,7 +69,7 @@ fn one() -> f32 {
 
 impl Default for SoundConfig {
     fn default() -> Self {
-        Self { enabled: false, device: None, follow: false, gain: 1.0 }
+        Self { enabled: false, device: None, output: false, follow: false, gain: 1.0 }
     }
 }
 
@@ -356,6 +367,47 @@ struct Shared {
     analyzer: Option<Analyzer>,
     device: Option<String>,
     error: Option<String>,
+    /// Derniers échantillons reçus.
+    fed_at: Option<Instant>,
+    /// Flux interrompu (périphérique débranché…) : à rouvrir.
+    broken: bool,
+    /// Numéro de l'écoute `parec` en cours : la fin d'une ancienne ne doit pas couper la nouvelle.
+    listen: u64,
+}
+
+impl Shared {
+    fn feed(&mut self, mono: &[f32]) {
+        self.fed_at = Some(Instant::now());
+        if let Some(a) = self.analyzer.as_mut() {
+            a.push(mono);
+        }
+    }
+
+    /// Une sortie que rien n'utilise n'envoie plus d'échantillons : on les remplace par du silence,
+    /// sinon les niveaux resteraient figés sur les derniers reçus.
+    fn fill_silence(&mut self) {
+        let (Some(a), Some(at)) = (&self.analyzer, self.fed_at) else { return };
+        let gap = at.elapsed();
+        if gap >= Duration::from_millis(150) {
+            let n = (gap.as_secs_f64().min(1.0) * a.sr as f64) as usize;
+            self.feed(&vec![0.0; n]);
+        }
+    }
+}
+
+/// Flux ouvert : carte son (cpal) ou programme `parec` (Linux, sortie du PC), fermé à l'abandon.
+enum Capture {
+    Card(#[allow(dead_code)] rodio::cpal::Stream),
+    Monitor(Child),
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        if let Capture::Monitor(c) = self {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
 }
 
 /// Entrée audio analysée en continu (thread dédié ; le flux cpal n'est pas `Send`).
@@ -396,39 +448,82 @@ impl Sound {
         Status { device: s.device.clone(), error: s.error.clone(), snap: s.analyzer.as_ref().map(|a| a.snapshot()).unwrap_or_default() }
     }
 
-    /// Entrées audio du système. Appelé seulement à la demande (panneau « Son en direct »
+    /// Entrées audio du système, et sorties que l'on peut écouter. Appelé seulement à la demande (panneau « Son en direct »
     /// ouvert, réglage modifié), jamais à chaque connexion d'interface, et une liste à la fois :
     /// sous Windows sans carte son, des listes simultanées faisaient planter le processus.
-    pub fn devices() -> Vec<String> {
+    pub fn devices() -> (Vec<String>, Vec<String>) {
         static SCAN: Mutex<()> = Mutex::new(());
         let _one = SCAN.lock().unwrap_or_else(|e| e.into_inner());
         let host = rodio::cpal::default_host();
-        host.input_devices().map(|ds| ds.filter_map(|d| d.name().ok()).collect()).unwrap_or_default()
+        let inputs = host.input_devices().map(|ds| ds.filter_map(|d| d.name().ok()).collect()).unwrap_or_default();
+        let outputs = if cfg!(windows) {
+            host.output_devices().map(|ds| ds.filter_map(|d| d.name().ok()).collect()).unwrap_or_default()
+        } else if cfg!(target_os = "linux") {
+            let list = Command::new("pactl").args(["list", "short", "sources"]).stderr(Stdio::null()).output();
+            list.map(|o| monitors(&String::from_utf8_lossy(&o.stdout))).unwrap_or_default()
+        } else {
+            vec![]
+        };
+        (inputs, outputs)
     }
 }
 
+/// Sorties écoutables d'après `pactl list short sources` (n°, nom, module… séparés par des
+/// tabulations) : les sources « <sortie>.monitor ».
+fn monitors(list: &str) -> Vec<String> {
+    list.lines().filter_map(|l| l.split('\t').nth(1)?.strip_suffix(".monitor").map(String::from)).collect()
+}
+
+/// Sortie par défaut du système (nom), pour suivre un changement (casque branché…).
+/// Sous Linux, le serveur de son s'en charge.
+fn default_output() -> Option<String> {
+    if !cfg!(windows) {
+        return None;
+    }
+    rodio::cpal::default_host().default_output_device()?.name().ok()
+}
+
 fn capture_loop(rx: mpsc::Receiver<Option<SoundConfig>>, shared: Arc<Mutex<Shared>>) {
-    let mut stream: Option<rodio::cpal::Stream> = None;
+    const CHECK: Duration = Duration::from_secs(3);
+    let source = |c: &Option<SoundConfig>| c.as_ref().map(|c| (c.output, c.device.clone()));
+    let mut stream: Option<Capture> = None;
     let mut current: Option<SoundConfig> = None;
+    let mut checked = Instant::now();
     loop {
         // Attend un changement de réglage ; réessaie l'ouverture toutes les 3 s en cas d'échec.
-        let msg = match rx.recv_timeout(Duration::from_secs(3)) {
-            Ok(m) => Some(m),
-            Err(mpsc::RecvTimeoutError::Timeout) => None,
-            Err(mpsc::RecvTimeoutError::Disconnected) => return,
-        };
-        match msg {
-            Some(cfg) => {
-                let same_dev = cfg.as_ref().map(|c| &c.device) == current.as_ref().map(|c| &c.device) && cfg.is_some() == current.is_some();
+        let listening = stream.is_some() && current.as_ref().is_some_and(|c| c.output);
+        match rx.recv_timeout(if listening { Duration::from_millis(100) } else { CHECK }) {
+            Ok(cfg) => {
+                let same = source(&cfg) == source(&current);
                 current = cfg;
-                if same_dev && stream.is_some() {
+                if same && stream.is_some() {
                     continue;
                 }
                 stream = None;
             }
-            None if stream.is_some() || current.is_none() => continue,
-            None => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if listening {
+                    shared.lock().unwrap().fill_silence();
+                    if checked.elapsed() < CHECK {
+                        continue;
+                    }
+                }
+                checked = Instant::now();
+                // Flux coupé, ou autre sortie par défaut : rouvrir.
+                let moved = listening
+                    && current.as_ref().is_some_and(|c| c.device.is_none())
+                    && default_output().is_some_and(|n| shared.lock().unwrap().device.as_ref() != Some(&n));
+                if moved || shared.lock().unwrap().broken {
+                    stream = None;
+                }
+                if stream.is_some() || current.is_none() {
+                    continue;
+                }
+            }
         }
+        checked = Instant::now();
+        shared.lock().unwrap().broken = false;
         let Some(cfg) = current.clone() else {
             let mut s = shared.lock().unwrap();
             s.device = None;
@@ -436,39 +531,89 @@ fn capture_loop(rx: mpsc::Receiver<Option<SoundConfig>>, shared: Arc<Mutex<Share
             s.analyzer = None;
             continue;
         };
-        match open(&cfg, shared.clone()) {
+        let opened = if cfg.output && cfg!(target_os = "linux") { open_monitor(&cfg, shared.clone()) } else { open(&cfg, shared.clone()) };
+        let mut s = shared.lock().unwrap();
+        match opened {
             Ok((st, name)) => {
-                tracing::info!("son en direct : entrée « {name} »");
-                let mut s = shared.lock().unwrap();
+                tracing::info!("son en direct : {} « {name} »", if cfg.output { "sortie" } else { "entrée" });
                 s.device = Some(name);
                 s.error = None;
+                s.fed_at = Some(Instant::now());
                 stream = Some(st);
             }
             Err(e) => {
-                let mut s = shared.lock().unwrap();
                 if s.error.as_deref() != Some(e.as_str()) {
                     tracing::warn!("son en direct : {e}");
                 }
                 s.device = None;
+                s.analyzer = None; // niveaux remis à zéro
                 s.error = Some(e);
             }
         }
     }
 }
 
-/// Ouvre l'entrée et branche l'analyse sur son flux.
-fn open(cfg: &SoundConfig, shared: Arc<Mutex<Shared>>) -> Result<(rodio::cpal::Stream, String), String> {
-    let host = rodio::cpal::default_host();
-    let dev = match &cfg.device {
-        Some(name) => host
-            .input_devices()
-            .map_err(|e| e.to_string())?
-            .find(|d| d.name().is_ok_and(|n| &n == name))
-            .ok_or_else(|| format!("entrée audio « {name} » introuvable"))?,
-        None => host.default_input_device().ok_or("aucune entrée audio (micro, entrée ligne) sur ce PC")?,
+/// Linux : écoute une sortie par l'entrée « moniteur » du serveur de son, lue par `parec`
+/// (paquet pulseaudio-utils, valable aussi avec PipeWire).
+fn open_monitor(cfg: &SoundConfig, shared: Arc<Mutex<Shared>>) -> Result<(Capture, String), String> {
+    const RATE: u32 = 44100;
+    let source = cfg.device.as_ref().map_or("@DEFAULT_MONITOR@".to_string(), |d| format!("{d}.monitor"));
+    let mut child = Command::new("parec")
+        .args(["-d", &source, "--format=float32le", "--channels=1", "--latency-msec=20"])
+        .arg(format!("--rate={RATE}"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "programme « parec » absent : installer le paquet pulseaudio-utils pour écouter une sortie du PC".to_string())?;
+    let mut out = child.stdout.take().ok_or("lecture de parec impossible")?;
+    // Une source inconnue arrête parec aussitôt.
+    std::thread::sleep(Duration::from_millis(300));
+    if matches!(child.try_wait(), Ok(Some(_))) {
+        return Err(format!("sortie audio « {} » introuvable", cfg.device.as_deref().unwrap_or("par défaut")));
+    }
+    let mut a = Analyzer::new(RATE);
+    a.gain = cfg.gain;
+    let id = {
+        let mut s = shared.lock().unwrap();
+        s.analyzer = Some(a);
+        s.listen += 1;
+        s.listen
     };
-    let name = dev.name().unwrap_or_else(|_| "entrée audio".into());
-    let conf = dev.default_input_config().map_err(|e| format!("« {name} » : {e}"))?;
+    let read = move || {
+        let mut buf = [0u8; 2048]; // 512 échantillons, 12 ms
+        while out.read_exact(&mut buf).is_ok() {
+            let mono: Vec<f32> = buf.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+            shared.lock().unwrap().feed(&mono);
+        }
+        let mut s = shared.lock().unwrap();
+        if s.listen == id {
+            s.broken = true;
+        }
+    };
+    std::thread::Builder::new().name("audio-monitor".into()).spawn(read).map_err(|e| e.to_string())?;
+    Ok((Capture::Monitor(child), cfg.device.clone().unwrap_or_else(|| "sortie par défaut".into())))
+}
+
+/// Ouvre l'entrée (ou, sous Windows, la sortie à écouter) et branche l'analyse sur son flux.
+fn open(cfg: &SoundConfig, shared: Arc<Mutex<Shared>>) -> Result<(Capture, String), String> {
+    if cfg.output && !cfg!(windows) {
+        return Err("ce système ne permet pas d'écouter une sortie : installer un périphérique audio virtuel (BlackHole sur Mac) et le choisir comme entrée".into());
+    }
+    let host = rodio::cpal::default_host();
+    let side = if cfg.output { "sortie" } else { "entrée" };
+    let dev = match (&cfg.device, cfg.output) {
+        (Some(name), output) => {
+            let list = if output { host.output_devices() } else { host.input_devices() };
+            let found = list.map_err(|e| e.to_string())?.find(|d| d.name().is_ok_and(|n| &n == name));
+            found.ok_or_else(|| format!("{side} audio « {name} » introuvable"))?
+        }
+        (None, true) => host.default_output_device().ok_or("aucune sortie audio sur ce PC")?,
+        (None, false) => host.default_input_device().ok_or("aucune entrée audio (micro, entrée ligne) sur ce PC")?,
+    };
+    let name = dev.name().unwrap_or_else(|_| format!("{side} audio"));
+    let conf = if cfg.output { dev.default_output_config() } else { dev.default_input_config() };
+    let conf = conf.map_err(|e| format!("« {name} » : {e}"))?;
     let channels = conf.channels() as usize;
     let sr = conf.sample_rate().0;
     {
@@ -479,14 +624,14 @@ fn open(cfg: &SoundConfig, shared: Arc<Mutex<Shared>>) -> Result<(rodio::cpal::S
     }
     let err_shared = shared.clone();
     let on_err = move |e: rodio::cpal::StreamError| {
-        err_shared.lock().unwrap().error = Some(format!("flux audio : {e}"));
+        let mut s = err_shared.lock().unwrap();
+        s.error = Some(format!("flux audio : {e}"));
+        s.broken = true;
     };
     // Mélange des canaux en mono, puis analyse (verrou bref, dans le fil audio).
     fn feed<T: Copy>(data: &[T], ch: usize, to_f: impl Fn(T) -> f32, shared: &Arc<Mutex<Shared>>) {
         let mono: Vec<f32> = data.chunks(ch.max(1)).map(|f| f.iter().map(|x| to_f(*x)).sum::<f32>() / ch.max(1) as f32).collect();
-        if let Some(a) = shared.lock().unwrap().analyzer.as_mut() {
-            a.push(&mono);
-        }
+        shared.lock().unwrap().feed(&mono);
     }
     use rodio::cpal::SampleFormat;
     let sc = conf.config();
@@ -507,7 +652,7 @@ fn open(cfg: &SoundConfig, shared: Arc<Mutex<Shared>>) -> Result<(rodio::cpal::S
     }
     .map_err(|e| format!("« {name} » : {e}"))?;
     stream.play().map_err(|e| format!("« {name} » : {e}"))?;
-    Ok((stream, name))
+    Ok((Capture::Card(stream), name))
 }
 
 #[cfg(test)]
@@ -557,6 +702,24 @@ mod tests {
         assert!(d.min(1.0 - d) < 0.12, "phase {} attendue {expect}", s.phase);
         // Graves forts, aigus présents.
         assert!(s.levels[1] > 0.2 && s.levels[0] > 0.1, "niveaux {:?}", s.levels);
+    }
+
+    /// Sortie du PC : liste des moniteurs, et silence quand plus rien ne joue.
+    #[test]
+    fn output_monitor() {
+        let list = "0\talsa_output.pci-0000_00_1f.3.analog-stereo.monitor\tPipeWire\ts32le 2ch 48000Hz\tIDLE\n1\talsa_input.usb-micro\tPipeWire\ts16le\tIDLE\n";
+        assert_eq!(monitors(list), ["alsa_output.pci-0000_00_1f.3.analog-stereo"]);
+        let sr = 44100;
+        let mut s = Shared { analyzer: Some(Analyzer::new(sr)), ..Default::default() };
+        s.feed(&track(120.0, 0.0, 3.0, sr));
+        let level = |s: &Shared| s.analyzer.as_ref().unwrap().snapshot().levels[0];
+        s.fill_silence(); // échantillons tout frais : rien à combler
+        assert!(level(&s) > 0.0);
+        for _ in 0..3 {
+            s.fed_at = Instant::now().checked_sub(Duration::from_secs(1));
+            s.fill_silence();
+        }
+        assert_eq!(level(&s), 0.0);
     }
 
     #[test]

@@ -307,7 +307,8 @@ des modèles (BCF2000, MPD218). Les raccourcis clavier utilisent les mêmes acti
 ### Son en direct (`sound.rs`)
 
 Un thread `audio-in` capture l'entrée choisie (cpal, via rodio) et nourrit l'analyseur : trames de
-~12 ms, énergie par bande (graves < 150 Hz, médiums, aigus > 3 kHz, filtres biquad), enveloppe des
+~12 ms (ou une sortie du PC : WASAPI « loopback » sous Windows, source moniteur lue par `parec` sous
+Linux ; une sortie muette est complétée par du silence), énergie par bande (graves < 150 Hz, médiums, aigus > 3 kHz, filtres biquad), enveloppe des
 attaques, kick (attaque des graves au-dessus de la moyenne récente), tempo par autocorrélation sur
 6 s (pondérée autour de 120 BPM, stabilisée par la médiane des estimations), phase par un peigne
 aligné sur les attaques. À chaque image, `Engine::sound_tick` cale si besoin le tempo des effets

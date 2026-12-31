@@ -6,14 +6,16 @@
   // fixtures sélectionnées et le moteur traduit vers les bons canaux de chacune :
   // `progAttr` (attribut normalisé 0..1 : dimmer, pan, tilt), `progColor` (RGB, converti en
   // RGB/CMY/roue selon la fixture ; heads = cellules visées), `progChannel` (canal brut),
-  // `progClear`, `groupSave` / `groupDelete`, `patchZone` (limiter la course pan/tilt).
+  // `progNudge` (flèches de position), `progClear`, `patchZone` (limiter la course pan/tilt).
   // Les valeurs affichées sont relues dans dmx.programmer (fixtures.ts).
   import Fader from './Fader.svelte';
   import XYPad from './XYPad.svelte';
-  import { dmx, cmd, live, fmtAddr, type FixtureView } from './dmx.svelte';
-  import { has, shown, fromScene, value, value16, previewColor, capAt, DEDICATED, ATTR_LABEL } from './fixtures';
+  import PosNudge from './PosNudge.svelte';
+  import FixturePicker from './FixturePicker.svelte';
+  import { dmx, cmd, live, type FixtureView } from './dmx.svelte';
+  import { has, shown, fromScene, value, value16, capAt, DEDICATED, ATTR_LABEL } from './fixtures';
   import SaveCurrent from './SaveCurrent.svelte';
-  import { recordScene, nothingToRecord, groupActive, toggleGroup } from './shows';
+  import { recordScene, nothingToRecord } from './shows';
   import ColorWheel from './ColorWheel.svelte';
   import ZoneEditor from './ZoneEditor.svelte';
   import PresetBar from './PresetBar.svelte';
@@ -86,21 +88,6 @@
     ['Rose', 255, 70, 140], ['Blanc', 255, 255, 255],
   ];
 
-  function select(ids: number[]) {
-    cmd({ t: 'select', ids });
-  }
-  function toggle(id: number) {
-    select(dmx.selection.includes(id) ? dmx.selection.filter((x) => x !== id) : [...dmx.selection, id]);
-  }
-  function saveGroup() {
-    const name = prompt('Nom du nouveau groupe ?');
-    if (name) cmd({ t: 'groupSave', id: null, name, fixtures: dmx.selection });
-  }
-  function deleteGroup(e: MouseEvent, id: number, name: string) {
-    e.stopPropagation();
-    if (confirm(`Supprimer le groupe « ${name} » ?`)) cmd({ t: 'groupDelete', id });
-  }
-
   function setColor(r: number, g: number, b: number) {
     live('color', { t: 'progColor', r, g, b, heads: cells });
   }
@@ -131,17 +118,6 @@
 <div class="prog">
   <section class="pick">
     <div class="bar">
-      <button onclick={() => select(dmx.patch.map((f) => f.id))}>Tout</button>
-      <button onclick={() => select([])}>Aucun</button>
-      <span class="sep"></span>
-      {#each dmx.groups as g (g.id)}
-        <span class={['chip', { on: groupActive(g.fixtures) }]}>
-          <button class="chipbtn" title="Ajouter / retirer ce groupe de la sélection" onclick={() => toggleGroup(g.fixtures)}>{g.name} <small>{g.fixtures.length}</small></button>
-          <button class="x" title="Supprimer le groupe" onclick={(e) => deleteGroup(e, g.id, g.name)}>✕</button>
-        </span>
-      {/each}
-      <button disabled={dmx.selection.length === 0} onclick={saveGroup}>+ Groupe</button>
-      <span class="spacer"></span>
       <button class="rec" disabled={nothingToRecord()} onclick={() => recordScene()} title="Enregistre le programmer (et, si vous le souhaitez, les effets allumés) dans une nouvelle scène, puis vide le programmer">
         ● Nouvelle scène
       </button>
@@ -151,15 +127,7 @@
     {#if dmx.patch.length === 0}
       <p class="empty">Aucune fixture patchée : passez par l'onglet Patch.</p>
     {/if}
-    <div class="tiles">
-      {#each dmx.patch as f (f.id)}
-        <button class={['tile', { on: dmx.selection.includes(f.id), touched: !!dmx.programmer[f.id] }]} onclick={() => toggle(f.id)}>
-          <span class="lamp" style:background={previewColor(f) ?? 'transparent'}></span>
-          <span class="tname">{f.name}</span>
-          <span class="taddr">{fmtAddr(f)}</span>
-        </button>
-      {/each}
-    </div>
+    {#if dmx.patch.length}<FixturePicker />{/if}
   </section>
 
   {#if selected.length > 0}
@@ -270,16 +238,23 @@
               oncancel={() => (zoneEdit = false)}
             />
           {:else}
+            <div class="posrow">
+            <div class="xy">
             <XYPad
               x={value16(posF, 'pan')}
               y={value16(posF, 'tilt')}
               panMax={posF.panMax}
               tiltMax={posF.tiltMax}
+              panZone={posF.panRange}
+              tiltZone={posF.tiltRange}
               onchange={(x, y) => {
                 live('pan', { t: 'progAttr', attr: 'pan', v: x });
                 live('tilt', { t: 'progAttr', attr: 'tilt', v: y });
               }}
             />
+            </div>
+            <PosNudge />
+            </div>
             {#if posF.panRange || posF.tiltRange}
               <p class="zone" title="Le pad couvre la zone, pas la course complète">
                 Zone : pan {zoneText(posF.panRange)} · tilt {zoneText(posF.tiltRange)}              </p>
@@ -356,13 +331,10 @@
     gap: 6px;
     align-items: center;
   }
-  .sep {
-    width: 1px;
-    height: 22px;
-    background: var(--line);
-  }
-  .spacer {
-    flex: 1;
+  .pick {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
   }
   .src {
     font: 600 10px/1 var(--mono);
@@ -411,62 +383,12 @@
     color: #ff8a8d;
     font-weight: 600;
   }
-  .chip {
-    display: inline-flex;
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    overflow: hidden;
+  .posrow {
+    display: flex;
+    gap: 14px;
   }
-  .chip.on {
-    border-color: var(--accent);
-  }
-  .chip button {
-    border: none;
-    border-radius: 0;
-  }
-  .chip small {
-    color: var(--muted);
-  }
-  .x {
-    padding: 7px 8px;
-    color: var(--muted);
-  }
-  .tiles {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
-    gap: 6px;
-    margin-top: 10px;
-  }
-  .tile {
-    display: grid;
-    grid-template-columns: 14px 1fr auto;
-    align-items: center;
-    gap: 6px;
-    text-align: left;
-    padding: 9px 8px;
-  }
-  .tile.on {
-    border-color: var(--accent);
-    background: #2a2216;
-  }
-  .tile.touched .taddr {
-    color: var(--accent);
-  }
-  .lamp {
-    width: 14px;
-    height: 14px;
-    border-radius: 50%;
-    border: 1px solid var(--line);
-  }
-  .tname {
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-    font-size: 13px;
-  }
-  .taddr {
-    font: 11px var(--mono);
-    color: var(--muted);
+  .xy {
+    width: 200px;
   }
   .panels {
     display: flex;

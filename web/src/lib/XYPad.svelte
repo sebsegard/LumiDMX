@@ -7,9 +7,12 @@
     y: number;
     panMax?: number | null;
     tiltMax?: number | null;
+    /** Zone de la fixture (0..1 de la course) : la lecture donne l'angle réel dans cette zone. */
+    panZone?: [number, number] | null;
+    tiltZone?: [number, number] | null;
     onchange: (x: number, y: number) => void;
   }
-  let { x, y, panMax, tiltMax, onchange }: Props = $props();
+  let { x, y, panMax, tiltMax, panZone, tiltZone, onchange }: Props = $props();
 
   let pad: HTMLDivElement;
   let active = $state(false);
@@ -38,8 +41,9 @@
     active = false;
     pad.releasePointerCapture(e.pointerId);
   }
+  const real = (v: number, z?: [number, number] | null) => (z ? z[0] + v * (z[1] - z[0]) : v);
   const fmt = (v: number, max?: number | null) =>
-    max ? `${Math.round(v * max)}°` : `${Math.round(v * 100)} %`;
+    max ? `${(v * max).toFixed(1).replace('.', ',')}°` : `${Math.round(v * 100)} %`;
 </script>
 
 <div
@@ -58,7 +62,7 @@
   <div class="v" style:left="{sx * 100}%"></div>
   <div class="dot" style:left="{sx * 100}%" style:top="{(1 - sy) * 100}%"></div>
 </div>
-<div class="readout">Pan {fmt(sx, panMax)} · Tilt {fmt(sy, tiltMax)}</div>
+<div class="readout">Pan {fmt(real(sx, panZone), panMax)} · Tilt {fmt(real(sy, tiltZone), tiltMax)}</div>
 
 <style>
   .pad {

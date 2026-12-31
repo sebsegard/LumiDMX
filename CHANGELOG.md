@@ -3,6 +3,20 @@
 Les nouveautés de LumiDMX, de la plus récente à la plus ancienne. Le [README](README.md) donne
 la synthèse des fonctions ; ce fichier détaille ce qui change d'une version à l'autre.
 
+## Prochaine version
+
+- **Sorties DMX** : l'interface USB peut être désactivée, comme l'Art-Net (cliquer sur les voyants de
+  l'en-tête). Un voyant par sortie : gris = désactivée, vert = envoie, orange = activée mais en défaut.
+- **Scènes** : boutons « Jouer », « Attente » et « Arrêter » sur les scènes, chasers et listes de cues ;
+  « Charger » devient « Modifier ». Un élément absent du Live y est ajouté au premier emplacement libre.
+- **Live** : deux petits boutons sous chaque pad, « Flash » et « Attente » (plus besoin du clic droit).
+- **Programmer** : fixtures rangées en blocs repliables, par groupe, modèle ou univers, avec recherche.
+- **Programmer, position** : quatre flèches pour un réglage fin (0,1°, 0,5° ou 2°, maintenir pour répéter) ;
+  avec plusieurs lyres, chacune bouge depuis sa position. L'angle affiché tient compte de la zone.
+- **Son en direct** : LumiDMX peut écouter une sortie audio du PC, donc la musique qu'il joue. Windows
+  directement ; Linux avec `pulseaudio-utils` (pas encore essayé sur un vrai PC) ; Mac avec un périphérique
+  audio virtuel (BlackHole…), choisi comme entrée.
+
 ## 0.6.0 (31 décembre 2026)
 
 - **Application Android (prototype)** : LumiDMX complet sur une tablette, sans PC, avec sortie **Art-Net**

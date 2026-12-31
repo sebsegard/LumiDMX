@@ -50,6 +50,8 @@ license-file = ["LICENSE", "0"]
 section = "sound"
 priority = "optional"
 depends = "$auto"
+# parec / pactl : écouter le son joué par le PC (« Son en direct »).
+recommends = "pulseaudio-utils"
 maintainer-scripts = "packaging/linux/"
 extended-description = """\
 Console lumière DMX : jeu en direct, scènes, effets au tempo, shows calés sur la musique, \

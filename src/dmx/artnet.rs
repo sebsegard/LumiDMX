@@ -34,11 +34,13 @@ pub struct ArtNetConfig {
     pub universe: u16,
     /// Univers DMX envoyé sur l'interface USB (0 = le premier).
     pub usb_universe: u8,
+    /// Sortie USB (Open DMX) utilisée ; sinon l'interface est refermée et n'est plus cherchée.
+    pub usb_enabled: bool,
 }
 
 impl Default for ArtNetConfig {
     fn default() -> Self {
-        Self { enabled: false, target: "broadcast".into(), universe: 0, usb_universe: 0 }
+        Self { enabled: false, target: "broadcast".into(), universe: 0, usb_universe: 0, usb_enabled: true }
     }
 }
 
@@ -274,9 +276,12 @@ mod tests {
         assert_eq!(n.name, "Node1");
         assert_eq!(n.universes, vec![0x123]);
 
-        let c = ArtNetConfig { enabled: true, target: " ".into(), universe: 40000, usb_universe: 0 }.sanitize().unwrap();
+        let c = ArtNetConfig { enabled: true, target: " ".into(), universe: 40000, ..Default::default() }.sanitize().unwrap();
         assert_eq!((c.target.as_str(), c.universe), ("broadcast", 0x7fff));
         assert!(ArtNetConfig { target: "nœud".into(), ..Default::default() }.sanitize().is_err());
+        // Réglages d'une version précédente : la sortie USB reste active.
+        let old: ArtNetConfig = serde_json::from_str(r#"{"enabled":false,"target":"broadcast","universe":0,"usb_universe":0}"#).unwrap();
+        assert!(old.usb_enabled);
     }
 
     #[test]

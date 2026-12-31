@@ -2,14 +2,16 @@
   // Scènes et chasers rangés dans des dossiers (2 niveaux), éditeur de chasers.
   // Le contenu des scènes reste dans le moteur ; la vue n'en voit que le résumé
   // (dmx.scenes), plus dmx.chasers et dmx.folders (chemins « A/B »).
-  // Commandes : `sceneLoad` (charger dans le programmer pour la modifier), `sceneRecord`
+  // Commandes : `targetPlay` (jouer / arrêter) et `targetArm` (mettre en attente), qui placent au besoin
+  // l'élément dans le Live, `sceneLoad` (charger dans le programmer pour la modifier), `sceneRecord`
   // (mettre à jour depuis le programmer), `sceneCapture` (scène allumée : y enregistrer ce qui joue), `sceneRename`, `sceneDelete`, `chaserSave`
   // (id null = nouveau), `chaserDelete`, `folderCreate` / `folderRename` / `folderDelete`,
   // `itemMove`, et `playbackAssign` (envoi vers la vue Live, via shows.ts).
   // Le brouillon de chaser est local jusqu'à « Enregistrer ».
-  import { dmx, cmd, showError, type Chaser, type ChaserMode, type SceneSummary, type CueList } from './dmx.svelte';
+  import { dmx, cmd, showError, type Chaser, type ChaserMode, type SceneSummary, type CueList, type Target } from './dmx.svelte';
   import { MODE_LABEL, assignToFreeSlot, programmerEmpty, sceneName, recordScene, nothingToRecord, askWithFx, playingScenes, captureScene } from './shows';
   import SaveCurrent from './SaveCurrent.svelte';
+  import LaunchArmed from './LaunchArmed.svelte';
   import CueListEditor from './CueListEditor.svelte';
 
   /** Liste de cues en cours de modification (éditeur de droite). */
@@ -88,6 +90,12 @@
   function removeScene(s: SceneSummary) {
     if (confirm(`Supprimer la scène « ${s.name} » ? Elle sera retirée des chasers et des playbacks.`)) cmd({ t: 'sceneDelete', id: s.id });
   }
+  // ---- Lecture depuis la bibliothèque
+  const slotsOf = (t: Target) => dmx.playbacks.filter((p) => p.target.kind === t.kind && p.target.id === t.id).map((p) => p.slot);
+  const isOn = (t: Target) => slotsOf(t).some((s) => dmx.pb[s]?.on);
+  const isWaiting = (t: Target) => slotsOf(t).some((s) => dmx.armed.includes(s));
+  const placed = (t: Target) => (slotsOf(t).length ? '' : ' (ajoute au Live, au premier emplacement libre)');
+
   function toLive(kind: 'scene' | 'chaser' | 'cueList', id: number) {
     if (assignToFreeSlot({ kind, id }) === null) showError('Plus d’emplacement de playback libre.');
   }
@@ -141,6 +149,7 @@
         ● Enregistrer le programmer
       </button>
       <SaveCurrent folder={current || null} />
+      <LaunchArmed />
       <button onclick={() => newFolder(current && depth(current) < 2 ? current : parentOf(current))}>+ Dossier</button>
       <span class="where">Destination : <strong>{current || 'Racine'}</strong></span>
     </div>
@@ -203,6 +212,18 @@
   </section>
 </div>
 
+{#snippet transport(target: Target)}
+  {#if isOn(target)}
+    <button class="stop" onclick={() => cmd({ t: 'targetPlay', target, on: false })} title="Arrêter (avec son fondu de sortie)">■ Arrêter</button>
+  {:else}
+    <button class="play" onclick={() => cmd({ t: 'targetPlay', target, on: true })} title={`Jouer maintenant, en plus de ce qui joue déjà${placed(target)}`}>▶ Jouer</button>
+  {/if}
+  <button
+    class={['hold', { armed: isWaiting(target) }]}
+    onclick={() => cmd({ t: 'targetArm', target, on: !isWaiting(target) })}
+    title={isWaiting(target) ? "Retirer de l'attente" : `Mettre en attente : partira avec « Lancer », qui éteint le reste${placed(target)}`}>⏸ {isWaiting(target) ? 'En attente' : 'Attente'}</button>
+{/snippet}
+
 {#snippet moveSelect(kind: 'scene' | 'chaser' | 'cueList', id: number, folder: string)}
   <select class="mv" title="Déplacer vers…" value={folder} onchange={(e) => move(kind, id, e.currentTarget.value)}>
     <option value="">↦ Racine</option>
@@ -232,7 +253,8 @@
         <span class="name">{s.name}</span>
         <span class="meta">{s.fixtures} fixtures · {s.channels} canaux{#if s.effects} · <em class="fxn">{s.effects} FX</em>{/if}</span>
       </div>
-      <button onclick={() => cmd({ t: 'sceneLoad', id: s.id })} title="Charger dans le programmer">Charger</button>
+      {@render transport({ kind: 'scene', id: s.id })}
+      <button onclick={() => cmd({ t: 'sceneLoad', id: s.id })} title="Mettre son contenu dans le Programmer pour le modifier ; « MàJ » l'enregistre ensuite">Modifier</button>
       <button onclick={() => update(s)} title={playing.has(s.id) ? 'Mettre à jour avec ce qui joue maintenant (programmer et effets)' : 'Remplacer par le programmer'}>MàJ</button>
       <button onclick={() => rename(s.id, s.name)} title="Renommer">✎</button>
       <button onclick={() => toLive('scene', s.id)} title="Affecter au premier playback libre">→ Live</button>
@@ -247,6 +269,7 @@
         <span class="name">{c.name}</span>
         <span class="meta">{c.steps.length} pas · {MODE_LABEL[c.mode]} · {c.holdMs + c.fadeMs} ms</span>
       </div>
+      {@render transport({ kind: 'chaser', id: c.id })}
       <button onclick={() => edit(c)}>Modifier</button>
       <button onclick={() => toLive('chaser', c.id)} title="Affecter au premier playback libre">→ Live</button>
       {@render moveSelect('chaser', c.id, c.folder)}
@@ -260,6 +283,7 @@
         <span class="name">{l.name}</span>
         <span class="meta">{l.cues.length} cues{l.tracking ? ' · suivi' : ''}{l.wrap ? ' · reboucle' : ''}</span>
       </div>
+      {@render transport({ kind: 'cueList', id: l.id })}
       <button onclick={() => (cueEdit = l.id)}>Modifier</button>
       <button onclick={() => toLive('cueList', l.id)} title="Affecter au premier playback libre">→ Live</button>
       {@render moveSelect('cueList', l.id, l.folder)}
@@ -280,6 +304,12 @@
     padding: 12px 14px;
     overflow-y: auto;
     align-items: start;
+  }
+  /* Écran moyen : la bibliothèque garde ses boutons sur une seule rangée. */
+  @media (max-width: 1420px) and (min-width: 1100px) {
+    .scenes {
+      grid-template-columns: minmax(0, 1fr) 330px;
+    }
   }
   section {
     display: flex;
@@ -401,6 +431,29 @@
     padding: 4px 8px;
     font-size: 12px;
   }
+  .item .play {
+    border-color: var(--ok);
+    color: var(--ok);
+    font-weight: 600;
+  }
+  .item .stop {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #111;
+    font-weight: 600;
+  }
+  .item .play,
+  .item .stop {
+    min-width: 74px;
+  }
+  .item .hold {
+    min-width: 84px;
+  }
+  .item .hold.armed {
+    background: #4aa8ff;
+    border-color: #4aa8ff;
+    color: #08131f;
+  }
   .ico {
     color: var(--accent);
     width: 16px;
@@ -443,6 +496,14 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
+  }
+  .grid input,
+  .grid select {
+    width: 100%;
+    min-width: 0;
+  }
+  .grid label {
+    min-width: 0;
   }
   .grid {
     display: grid;

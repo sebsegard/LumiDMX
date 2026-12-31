@@ -55,7 +55,7 @@ version : [CHANGELOG.md](CHANGELOG.md).
   pas suivant, « Tout relâcher » ; **masters de groupe**.
 - Fusion des couches : intensités en HTP (le plus fort gagne), autres paramètres en LTP (le dernier
   gagne) ; un fader dose l'intensité sans fausser la couleur.
-- **Mise en attente** : clic droit sur des scènes du Live, puis un bouton, une touche ou une commande
+- **Mise en attente** : bouton « Attente » ou clic droit sur des scènes du Live, puis un bouton, une touche ou une commande
   MIDI les lance toutes ensemble en éteignant les autres.
 
 ### Effets au tempo
@@ -86,7 +86,8 @@ version : [CHANGELOG.md](CHANGELOG.md).
   canaux DMX, boutons rapides, timeline, enchaînement, master, blackout, TAP…
 - **Retour d'état** vers les faders motorisés et les LED, sans écho.
 - **Raccourcis clavier** avec les mêmes actions. Mappings enregistrés dans le projet.
-- **Son en direct** : niveau, graves, médiums, aigus, kick et temps d'une entrée audio, affectables
+- **Son en direct** : niveau, graves, médiums, aigus, kick et temps d'une entrée audio, ou de la musique
+  jouée par le PC (Windows ; Linux avec `pulseaudio-utils` ; Mac par un périphérique virtuel), affectables
   aux mêmes actions ; suivi automatique du tempo.
 
 ### Assistants IA (MCP)

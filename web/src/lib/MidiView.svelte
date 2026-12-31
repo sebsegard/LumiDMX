@@ -190,6 +190,11 @@
   $effect(() => {
     if (dmx.online) cmd({ t: 'soundScan' });
   });
+  // Source écoutée, en une seule valeur : « in: » ou « out: » suivi du nom (vide : par défaut).
+  let soundSource = $derived(`${dmx.sound.config.output ? 'out' : 'in'}:${dmx.sound.config.device ?? ''}`);
+  function setSource(v: string) {
+    setSound({ output: v.startsWith('out:'), device: v.slice(v.indexOf(':') + 1) || null });
+  }
   function setSound(patch: Partial<typeof dmx.sound.config>) {
     cmd({ t: 'soundSet', config: { ...dmx.sound.config, ...patch } });
   }
@@ -354,12 +359,20 @@
         <button class={[{ sel: dmx.sound.config.enabled }]} onclick={() => setSound({ enabled: !dmx.sound.config.enabled })}>{dmx.sound.config.enabled ? 'Arrêter' : 'Activer'}</button>
       </div>
       <div class="row sound">
-        <label>Entrée
-          <select value={dmx.sound.config.device ?? ''} onchange={(e) => setSound({ device: e.currentTarget.value || null })}>
-            <option value="">Par défaut du système</option>
-            {#each dmx.sound.devices as d}<option value={d}>{d}</option>{/each}
+        <label>Écouter
+          <select value={soundSource} onchange={(e) => setSource(e.currentTarget.value)}>
+            <optgroup label="Entrées (micro, ligne)">
+              <option value="in:">Entrée par défaut du système</option>
+              {#each dmx.sound.devices as d}<option value={`in:${d}`}>{d}</option>{/each}
+            </optgroup>
+            {#if dmx.sound.outputs.length || dmx.sound.config.output}
+              <optgroup label="Sorties (ce que joue ce PC)">
+                <option value="out:">Sortie par défaut du système</option>
+                {#each dmx.sound.outputs as d}<option value={`out:${d}`}>{d}</option>{/each}
+              </optgroup>
+            {/if}
           </select>
-          <button title="Relire la liste des entrées audio (carte son branchée après coup)" onclick={() => cmd({ t: 'soundScan' })}>↻</button>
+          <button title="Relire la liste des entrées et sorties audio (carte son branchée après coup)" onclick={() => cmd({ t: 'soundScan' })}>↻</button>
         </label>
         <label title="Amplifie ou atténue les bandes (niveaux trop faibles ou saturés)">Sensibilité
           <input type="range" min="0.2" max="3" step="0.1" value={dmx.sound.config.gain} onchange={(e) => setSound({ gain: +e.currentTarget.value })} />

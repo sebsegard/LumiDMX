@@ -7,9 +7,10 @@
   // (affectations), dmx.pb (niveau / pas / état courants, ~10 Hz) et dmx.live (disposition).
   // Commandes : `playbackLevel` (fader, via live), `playbackToggle` (GO), `playbackFlash`
   // (maintenu), `playbackNext`, `playbackAssign` (affectation et réglages ; null = inchangé),
-  // Clic droit : `playbackArm` met en attente ; `playbackArmedGo` lance l'attente et éteint le reste.
+  // Bouton « Attente » ou clic droit : `playbackArm` met en attente ; `playbackArmedGo` lance l'attente et éteint le reste.
   // `playbackReleaseAll`, `liveLayout`, `livePageName`, `groupMaster` (masters de groupe).
   import Fader from './Fader.svelte';
+  import LaunchArmed from './LaunchArmed.svelte';
   import { dmx, cmd, live, type Playback, type PbState } from './dmx.svelte';
   import { PAGES, perPage, targetName, cueLabel } from './shows';
 
@@ -66,7 +67,7 @@
 
   // ---- Mise en attente (clic droit), puis lancement groupé.
   const isArmed = (slot: number) => dmx.armed.includes(slot);
-  let armedNames = $derived(dmx.armed.map((s) => bySlot.get(s)).filter((p) => !!p).map((p) => targetName(p!.target)));
+
   const pageArmed = (p: number) => dmx.armed.some((s) => s >= p * n && s < (p + 1) * n);
   function arm(e: MouseEvent, slot: number, p: Playback | undefined) {
     e.preventDefault();
@@ -105,12 +106,7 @@
         title={dmx.livePages[p] ? `Page ${p + 1} : ${dmx.livePages[p]}` : `Page ${p + 1} (double-clic : nommer)`}
       >{p + 1}{#if dmx.livePages[p]}<span class="pgname">{dmx.livePages[p]}</span>{/if}</button>
     {/each}
-    {#if dmx.armed.length}
-      <button class="launch" onclick={() => cmd({ t: 'playbackArmedGo' })} title={`Arrête tout et lance : ${armedNames.join(', ')}`}>
-        ▶ Lancer {dmx.armed.length === 1 ? armedNames[0] : `${dmx.armed.length} scènes`}
-      </button>
-      <button onclick={() => cmd({ t: 'playbackArmClear' })} title="Vider l'attente">✕</button>
-    {/if}
+    <LaunchArmed />
     <span class="spacer"></span>
     <button class={{ sel: editMode }} onclick={() => ((editMode = !editMode), (editing = null))} title="Toucher un emplacement pour l'affecter">
       ✎ Éditer
@@ -195,7 +191,7 @@
     <div
       class={['grid', dmx.live.faders ? 'faders' : 'pads']}
       style:grid-template-columns="repeat({dmx.live.cols}, minmax({dmx.live.faders ? 92 : 70}px, 1fr))"
-      style:grid-template-rows={dmx.live.faders ? undefined : `repeat(${dmx.live.rows}, minmax(64px, 1fr))`}
+      style:grid-template-rows={dmx.live.faders ? undefined : `repeat(${dmx.live.rows}, minmax(96px, 1fr))`}
     >
       {#each slots as slot (slot)}
         {#if dmx.live.faders}
@@ -251,7 +247,28 @@
   </div>
 </div>
 
+{#snippet flashBtn(slot: number)}
+  <button
+    class="flash"
+    title="Allumé tant que le bouton est appuyé"
+    onpointerdown={(e) => {
+      if (e.button !== 0) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      flash(slot, true);
+    }}
+    onpointerup={() => flash(slot, false)}
+    onpointercancel={() => flash(slot, false)}>⚡ Flash</button>
+{/snippet}
+
+{#snippet armBtn(slot: number)}
+  <button
+    class={['hold', { armed: isArmed(slot) }]}
+    title={isArmed(slot) ? "Retirer de l'attente" : 'Mettre en attente : rien ne change avant « Lancer »'}
+    onclick={() => cmd({ t: 'playbackArm', slot, on: null })}>⏸ Attente</button>
+{/snippet}
+
 {#snippet pad(slot: number, p: Playback | undefined, st: PbState | undefined)}
+  <div class={['cell', { flashing: st?.flash }]}>
   <button
     class={['pad', { empty: !p, on: st?.on || st?.flash, armed: isArmed(slot), editsel: editing === slot, editable: editMode }]}
     title={p && !editMode ? 'Clic droit : mettre en attente' : undefined}
@@ -270,6 +287,18 @@
       <span class="pname dim">{editMode ? '+ affecter' : ''}</span>
     {/if}
   </button>
+  {#if p && !editMode}
+    <div class="minis">
+      <!-- Pad réglé sur Flash : le petit bouton propose l'autre action, le GO. -->
+      {#if p.button === 'flash'}
+        <button class={{ sel: st?.on && !st?.flash }} title="Allume ou éteint" onclick={() => cmd({ t: 'playbackToggle', slot })}>▶ GO</button>
+      {:else}
+        {@render flashBtn(slot)}
+      {/if}
+      {@render armBtn(slot)}
+    </div>
+  {/if}
+  </div>
 {/snippet}
 
 {#snippet strip(slot: number, p: Playback | undefined, st: PbState | undefined)}
@@ -307,17 +336,8 @@
         </div>
       {/if}
       <button class="go" onclick={() => cmd({ t: 'playbackToggle', slot })}>GO</button>
-      <button
-        class="flash"
-        onpointerdown={(e) => {
-          e.currentTarget.setPointerCapture(e.pointerId);
-          flash(slot, true);
-        }}
-        onpointerup={() => flash(slot, false)}
-        onpointercancel={() => flash(slot, false)}
-      >
-        Flash
-      </button>
+      {@render flashBtn(slot)}
+      {@render armBtn(slot)}
     {:else}
       <div class="placeholder"><button onclick={() => (editing = slot)}>Affecter…</button></div>
     {/if}
@@ -391,17 +411,6 @@
   }
   .pg.armed {
     box-shadow: inset 0 -3px 0 #4aa8ff;
-  }
-  .launch {
-    margin-left: 8px;
-    max-width: 260px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    background: #4aa8ff;
-    border-color: #4aa8ff;
-    color: #08131f;
-    font-weight: 700;
   }
   .wait {
     margin-left: 6px;
@@ -509,6 +518,33 @@
     overflow: auto;
   }
   /* --- Pads --- */
+  .cell {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+    min-height: 0;
+  }
+  .cell .pad {
+    flex: 1;
+  }
+  .minis {
+    display: flex;
+    gap: 3px;
+  }
+  .minis button {
+    flex: 1;
+    min-width: 0;
+    padding: 6px 2px;
+    font-size: 11px;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .hold.armed {
+    background: #4aa8ff;
+    border-color: #4aa8ff;
+    color: #08131f;
+  }
   .pad {
     position: relative;
     display: flex;
@@ -517,7 +553,7 @@
     justify-content: space-between;
     gap: 2px;
     padding: 8px;
-    min-height: 64px;
+    min-height: 60px;
     border-radius: 10px;
     text-align: left;
     overflow: hidden;

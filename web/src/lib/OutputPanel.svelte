@@ -50,8 +50,13 @@
 
   {#if !android}
   <section>
-    <h3><span class={['dot', dmx.output.connected ? 'ok' : 'err']}></span>Interface USB (OpenDMX)</h3>
-    {#if dmx.output.connected}
+    <h3>
+      <span class={['dot', !cfg.usb_enabled ? '' : dmx.output.connected ? 'ok' : 'err']}></span>Interface USB (OpenDMX)
+      <label class="switch"><input type="checkbox" checked={cfg.usb_enabled} onchange={(e) => send({ usb_enabled: e.currentTarget.checked })} /> Activée</label>
+    </h3>
+    {#if !cfg.usb_enabled}
+      <p class="muted">Rien n'est envoyé en USB, et l'interface n'est pas cherchée. Les projecteurs qui y sont reliés ne reçoivent plus de signal.</p>
+    {:else if dmx.output.connected}
       <p>{dmx.output.device} — {dmx.output.fps.toFixed(0)} trames/s</p>
     {:else}
       <p class="muted">{dmx.output.error ?? 'en attente'} — nouvelle tentative toutes les 2 s.</p>

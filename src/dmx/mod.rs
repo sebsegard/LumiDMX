@@ -160,6 +160,12 @@ pub fn spawn_output(engine: Arc<Engine>, spec: OutputSpec, rate_hz: f32) {
             let mut net = Net::new();
             // Boucle externe : ouverture de l'interface → envoi jusqu'à erreur → simulation 2 s → nouvel essai.
             loop {
+            // Sortie USB désactivée dans l'interface : port fermé, rien n'est cherché.
+            if !engine.artnet_config().usb_enabled {
+                engine.set_output_status(OutputStatus { connected: false, device: String::new(), fps: 0.0, error: None });
+                simulate(&engine, &mut net, period, Duration::from_secs(2), true);
+                continue;
+            }
             match open(&spec) {
                 Ok(mut port) => {
                     let device = port.name();
@@ -180,9 +186,13 @@ pub fn spawn_output(engine: Arc<Engine>, spec: OutputSpec, rate_hz: f32) {
                         engine.render(&mut buf);
                         net.send(&engine, &buf);
                         // Interface USB : un seul univers (réglable).
-                        let u = engine.artnet_config().usb_universe as usize;
+                        let cfg = engine.artnet_config();
+                        if !cfg.usb_enabled {
+                            break None;
+                        }
+                        let u = cfg.usb_universe as usize;
                         if let Err(e) = port.send_frame(buf[u * UNIVERSE..(u + 1) * UNIVERSE].try_into().unwrap()) {
-                            break e;
+                            break Some(e);
                         }
                         engine.publish_levels(&buf);
                         // Cadence réelle mesurée chaque seconde (affichée dans l'interface).
@@ -210,6 +220,10 @@ pub fn spawn_output(engine: Arc<Engine>, spec: OutputSpec, rate_hz: f32) {
                             next = now;
                         }
                     };
+                    let Some(err) = err else {
+                        tracing::info!("sortie DMX USB désactivée");
+                        continue; // le port se ferme ici
+                    };
                     tracing::warn!("sortie DMX perdue : {err}");
                     engine.set_output_status(OutputStatus {
                         connected: false,
@@ -229,19 +243,20 @@ pub fn spawn_output(engine: Arc<Engine>, spec: OutputSpec, rate_hz: f32) {
             }
             // Interface absente : on continue de calculer la sortie (console, visualiseur 3D)
             // en attendant la prochaine tentative de connexion.
-            simulate(&engine, &mut net, period, Duration::from_secs(2));
+            simulate(&engine, &mut net, period, Duration::from_secs(2), false);
             }
         })
         .expect("thread de sortie DMX");
 }
 
 /// Calcule et publie les trames sans les envoyer sur l'USB, pendant `dur` (même cadence que la
-/// boucle normale). L'Art-Net, lui, continue d'être envoyé.
-fn simulate(engine: &Engine, net: &mut Net, period: Duration, dur: Duration) {
+/// boucle normale). L'Art-Net, lui, continue d'être envoyé. `disabled` : la sortie USB est
+/// désactivée ; on rend la main dès qu'elle est réactivée.
+fn simulate(engine: &Engine, net: &mut Net, period: Duration, dur: Duration, disabled: bool) {
     let end = Instant::now() + dur;
     let mut buf = [0u8; CHANNELS];
     let mut next = Instant::now();
-    while Instant::now() < end {
+    while Instant::now() < end && !(disabled && engine.artnet_config().usb_enabled) {
         engine.render(&mut buf);
         net.send(engine, &buf);
         engine.publish_levels(&buf);

@@ -144,7 +144,7 @@ pub enum Event {
     /// Presets actifs dans le programmer : fixture → presets dont les valeurs y sont intactes.
     ProgRefs { refs: BTreeMap<u32, Vec<u32>> },
     /// Son en direct : réglages et entrées audio disponibles.
-    SoundConfig { config: crate::sound::SoundConfig, devices: Vec<String> },
+    SoundConfig { config: crate::sound::SoundConfig, devices: Vec<String>, outputs: Vec<String> },
     /// Son en direct : analyse (~10 fois par seconde quand il est actif).
     Sound(crate::sound::Status),
     /// Message reçu (moniteur MIDI).
@@ -211,6 +211,9 @@ pub enum Command {
     Select { ids: Vec<u32> },
     /// Valeur normalisée 0..1 ; répartie sur canal grossier + fin (16 bits) si présent.
     ProgAttr { attr: Attr, v: f64 },
+    /// Décale le pan ou le tilt des fixtures sélectionnées de `deg` degrés, chacune depuis sa
+    /// position actuelle (programmer, sinon scène en cours) : les écarts entre lyres sont gardés.
+    ProgNudge { attr: Attr, deg: f64 },
     /// `heads` : cellules visées (index 0..) des fixtures à cellules (barres LED) ; absent = toute
     /// la fixture. Avec `heads`, seules les fixtures à cellules de la sélection changent.
     ProgColor {
@@ -280,6 +283,11 @@ pub enum Command {
     LivePageName { page: usize, name: String },
     PlaybackLevel { slot: usize, v: f32 },
     PlaybackToggle { slot: usize },
+    /// Joue ou arrête une scène, un chaser ou une liste de cues, où qu'ils soient dans le Live ;
+    /// absents du Live, ils sont placés sur le premier emplacement libre.
+    TargetPlay { target: Target, on: bool },
+    /// Met en attente, ou en retire, une scène, un chaser ou une liste de cues (même placement).
+    TargetArm { target: Target, on: bool },
     PlaybackFlash { slot: usize, on: bool },
     PlaybackNext { slot: usize },
     PlaybackReleaseAll,
@@ -572,6 +580,8 @@ struct State {
     sound_track: SoundTrack,
     /// Entrées audio connues (dernière liste demandée par `SoundScan`).
     sound_devices: Vec<String>,
+    /// Sorties audio du PC que l'on peut écouter.
+    sound_outputs: Vec<String>,
 }
 
 /// Suivi du contrôleur virtuel « Son » : dernières valeurs envoyées, événements déjà vus,
@@ -1124,6 +1134,81 @@ fn prog_attr(st: &mut State, attr: Attr, v: f64) {
             }
         }
     }
+}
+
+/// Décalage fin du pan ou du tilt, en degrés, depuis la position actuelle de chaque fixture.
+/// L'angle demandé est converti selon la course de la fixture et sa zone ; sans canal fin, le plus
+/// petit pas possible (un cran DMX) s'applique. La butée arrête la fixture.
+fn prog_nudge(st: &mut State, attr: Attr, deg: f64) -> Result<(), String> {
+    if !matches!(attr, Attr::Pan | Attr::Tilt) || !deg.is_finite() {
+        return Err("réglage fin : pan ou tilt seulement".into());
+    }
+    for r in st.resolved.iter().filter(|r| st.selection.contains(&r.id)) {
+        let find = |fine: bool| r.channels.iter().position(|c| c.attr == attr && c.fine == fine);
+        let Some(coarse) = find(false) else { continue };
+        let fine = find(true);
+        let now = |pos: usize| {
+            let prog = st.programmer.get(&r.id).and_then(|v| v.get(pos).copied().flatten());
+            prog.unwrap_or(st.base[r.channels[pos].addr]) as i32
+        };
+        let (max, zone) = match attr {
+            Attr::Pan => (r.def.as_ref().and_then(|d| d.pan_max).filter(|m| *m > 0.0).unwrap_or(540.0), r.pan_range),
+            _ => (r.def.as_ref().and_then(|d| d.tilt_max).filter(|m| *m > 0.0).unwrap_or(270.0), r.tilt_range),
+        };
+        let width = zone.map_or(1.0, |[lo, hi]| (hi - lo).max(0.001));
+        let raw = deg / (max as f64 * width as f64) * 65535.0;
+        let unit = if fine.is_some() { 1.0 } else { 256.0 };
+        let steps = (raw.abs() / unit).round().max(1.0) * unit * if raw < 0.0 { -1.0 } else { 1.0 };
+        let v = now(coarse) * 256 + fine.map_or(0, now) + if deg == 0.0 { 0 } else { steps as i32 };
+        let v = v.clamp(0, 65535);
+        prog_set(&mut st.programmer, r, coarse, (v >> 8) as u8);
+        if let Some(f) = fine {
+            prog_set(&mut st.programmer, r, f, (v & 0xff) as u8);
+        }
+    }
+    Ok(())
+}
+
+/// Emplacement du Live qui joue cette cible ; absente, elle est placée sur le premier libre
+/// (`true` : le projet a changé).
+fn target_slot(s: &mut State, target: Target) -> Result<(usize, bool), String> {
+    let on = |p: &&crate::show::Playback| p.target == target;
+    // Présente plusieurs fois : de préférence celle qui joue déjà.
+    if let Some(p) = s.show.playbacks.iter().filter(on).find(|p| s.pb.is_on(p.slot)).or(s.show.playbacks.iter().find(on)) {
+        return Ok((p.slot, false));
+    }
+    let per = s.show.live.rows as usize * s.show.live.cols as usize;
+    let free = (0..per * crate::show::LIVE_PAGES)
+        .find(|i| !s.show.playbacks.iter().any(|p| p.slot == *i))
+        .ok_or("plus d'emplacement libre dans le Live")?;
+    s.show.playback_assign(free, Some(target), None, None, None)?;
+    Ok((free, true))
+}
+
+/// Bouton GO d'un emplacement : allume ou éteint ; pour une liste de cues, cue suivante.
+fn playback_go(s: &mut State, slot: usize, evs: &mut Vec<Event>) {
+    let Some(p) = s.show.playbacks.iter().find(|p| p.slot == slot) else { return };
+    if matches!(p.target, Target::CueList(_)) {
+        // GO d'une liste de cues : cue suivante (ou première, si éteinte).
+        s.pb.cue_go(&s.show, slot, None, Instant::now());
+    } else {
+        s.pb.toggle(p, Instant::now());
+    }
+    if s.pb.is_on(slot) {
+        // Lancé à la main : plus en attente.
+        if s.armed.contains(&slot) {
+            s.armed.retain(|x| *x != slot);
+            evs.push(Event::Armed { slots: s.armed.clone() });
+        }
+        if scene_takes_over(s, slot) {
+            evs.push(Event::Programmer { values: s.programmer.clone() });
+        }
+    }
+}
+
+/// Réglages et périphériques de « Son en direct ».
+fn sound_event(s: &State) -> Event {
+    Event::SoundConfig { config: s.sound_cfg.clone(), devices: s.sound_devices.clone(), outputs: s.sound_outputs.clone() }
 }
 
 /// Valeurs de canaux (position, valeur) pour obtenir une couleur RGB sur une fixture,
@@ -1909,6 +1994,7 @@ impl Engine {
             sound_cfg: fs::read(data_dir.join("sound.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(),
             sound_track: SoundTrack { cc: [0; 4], kicks: 0, beats: 0, note_off: vec![], sent_at: Instant::now() },
             sound_devices: vec![],
+            sound_outputs: vec![],
         };
         let sound = crate::sound::Sound::new();
         if st.sound_cfg.enabled {
@@ -1973,7 +2059,7 @@ impl Engine {
         v.push(Event::Transport(self.transport_of(&s)));
         v.push(Event::AiLock { on: s.ai_lock });
         // Entrées audio : liste demandée par l'interface (`soundScan`), pas à chaque connexion.
-        v.push(Event::SoundConfig { config: s.sound_cfg.clone(), devices: s.sound_devices.clone() });
+        v.push(sound_event(&s));
         v
     }
 
@@ -2299,6 +2385,10 @@ impl Engine {
                 prog_attr(s, attr, v);
                 evs.push(Event::Programmer { values: s.programmer.clone() });
             }
+            Command::ProgNudge { attr, deg } => {
+                prog_nudge(s, attr, deg)?;
+                evs.push(Event::Programmer { values: s.programmer.clone() });
+            }
             Command::ProgColor { r, g, b, heads } => {
                 prog_color(s, r, g, b, heads.as_deref());
                 evs.push(Event::Programmer { values: s.programmer.clone() });
@@ -2446,25 +2536,32 @@ impl Engine {
                     }
                 }
             }
-            Command::PlaybackToggle { slot } => {
-                if let Some(p) = s.show.playbacks.iter().find(|p| p.slot == slot) {
-                    if matches!(p.target, Target::CueList(_)) {
-                        // GO d'une liste de cues : cue suivante (ou première, si éteinte).
-                        s.pb.cue_go(&s.show, slot, None, Instant::now());
-                    } else {
-                        s.pb.toggle(p, Instant::now());
-                    }
-                    if s.pb.is_on(slot) {
-                        // Lancé à la main : plus en attente.
-                        if s.armed.contains(&slot) {
-                            s.armed.retain(|x| *x != slot);
-                            evs.push(Event::Armed { slots: s.armed.clone() });
-                        }
-                        if scene_takes_over(s, slot) {
-                            evs.push(Event::Programmer { values: s.programmer.clone() });
-                        }
+            Command::PlaybackToggle { slot } => playback_go(s, slot, &mut evs),
+            Command::TargetPlay { target, on: true } => {
+                let (slot, new) = target_slot(s, target)?;
+                save = new;
+                if !s.pb.is_on(slot) {
+                    playback_go(s, slot, &mut evs);
+                }
+                evs.push(Event::PlaybackState { list: s.pb.states() });
+            }
+            Command::TargetPlay { target, on: false } => {
+                for p in s.show.playbacks.iter().filter(|p| p.target == target) {
+                    if s.pb.is_on(p.slot) {
+                        s.pb.toggle(p, Instant::now()); // fondu de sortie, liste de cues comprise
                     }
                 }
+                evs.push(Event::PlaybackState { list: s.pb.states() });
+            }
+            Command::TargetArm { target, on } => {
+                let State { show, armed, .. } = &mut *s;
+                armed.retain(|slot| !show.playbacks.iter().any(|p| p.slot == *slot && p.target == target));
+                if on {
+                    let (slot, new) = target_slot(s, target)?;
+                    save = new;
+                    s.armed.push(slot);
+                }
+                evs.push(Event::Armed { slots: s.armed.clone() });
             }
             Command::CueGo { slot, cue } => {
                 s.pb.cue_go(&s.show, slot, cue, Instant::now());
@@ -2860,11 +2957,11 @@ impl Engine {
                 }
                 self.sound.configure(&config);
                 s.sound_cfg = config;
-                evs.push(Event::SoundConfig { config: s.sound_cfg.clone(), devices: s.sound_devices.clone() });
+                evs.push(sound_event(s));
             }
             Command::SoundScan => {
-                s.sound_devices = crate::sound::Sound::devices();
-                evs.push(Event::SoundConfig { config: s.sound_cfg.clone(), devices: s.sound_devices.clone() });
+                (s.sound_devices, s.sound_outputs) = crate::sound::Sound::devices();
+                evs.push(sound_event(s));
             }
             Command::PresetApply { id } => {
                 let p = s.show.presets.iter().find(|p| p.id == id).ok_or("preset introuvable")?.clone();
@@ -5440,6 +5537,72 @@ mod tests {
         go(0);
         go(0);
         assert_eq!(sent(), [64]);
+    }
+
+    /// Vue Scènes : jouer, mettre en attente et arrêter une scène, placée au besoin dans le Live.
+    #[test]
+    fn play_target_from_library() {
+        let (e, par, lyre) = rig();
+        let a = scene(&e, vec![par], vec![Command::ProgAttr { attr: Attr::Dimmer, v: 1.0 }], "A");
+        let b = scene(&e, vec![lyre], vec![Command::ProgAttr { attr: Attr::Dimmer, v: 1.0 }], "B");
+        e.apply(Command::PlaybackAssign { slot: 0, target: Some(Target::Scene(a)), fade_in_ms: Some(0), fade_out_ms: Some(0), button: None }).unwrap();
+        let play = |id: u32, on: bool| e.apply(Command::TargetPlay { target: Target::Scene(id), on });
+        let arm = |id: u32, on: bool| e.apply(Command::TargetArm { target: Target::Scene(id), on });
+        let state = || {
+            let s = e.state.lock().unwrap();
+            (s.pb.is_on(0), s.pb.is_on(1), s.armed.clone(), s.show.playbacks.len())
+        };
+        // Déjà lancée : « jouer » ne l'éteint pas.
+        play(a, true).unwrap();
+        play(a, true).unwrap();
+        assert_eq!(state(), (true, false, vec![], 1));
+        // Absente du Live : placée au premier emplacement libre, sans rien allumer.
+        arm(b, true).unwrap();
+        arm(b, true).unwrap();
+        assert_eq!(state(), (true, false, vec![1], 2));
+        arm(b, false).unwrap();
+        assert_eq!(state(), (true, false, vec![], 2));
+        arm(b, true).unwrap();
+        play(b, true).unwrap();
+        assert_eq!(state(), (true, true, vec![], 2));
+        play(a, false).unwrap();
+        play(a, false).unwrap();
+        assert_eq!(state(), (false, true, vec![], 2));
+        assert!(play(9999, true).is_err());
+        assert_eq!(state().3, 2);
+    }
+
+    /// Flèches de position : même angle pour chaque lyre, écarts gardés, zone et butées respectées.
+    #[test]
+    fn nudge_position() {
+        let (e, _, lyre) = rig();
+        add(&e, "generic/moving-head-spot", "11 canaux", 30);
+        let two = e.state.lock().unwrap().show.fixtures[2].id;
+        let attr = Attr::Pan;
+        for (id, v) in [(lyre, 0.25), (two, 0.75)] {
+            e.apply(Command::Select { ids: vec![id] }).unwrap();
+            e.apply(Command::ProgAttr { attr, v }).unwrap();
+        }
+        let pan = |id: u32| {
+            let s = e.state.lock().unwrap();
+            let r = s.resolved.iter().find(|r| r.id == id).unwrap();
+            let get = |fine| r.channels.iter().position(|c| c.attr == attr && c.fine == fine).map_or(0, |p| s.programmer[&id][p].unwrap() as i32);
+            get(false) * 256 + get(true)
+        };
+        let nudge = |deg: f64| e.apply(Command::ProgNudge { attr, deg }).unwrap();
+        e.apply(Command::Select { ids: vec![lyre, two] }).unwrap();
+        let before = [pan(lyre), pan(two)];
+        nudge(1.0); // course de 540° : 65535 / 540 ≈ 121
+        assert_eq!([pan(lyre) - before[0], pan(two) - before[1]], [121, 121]);
+        nudge(-1.0);
+        assert_eq!([pan(lyre), pan(two)], before);
+        // Zone deux fois plus étroite : la commande bouge deux fois plus pour le même angle.
+        e.apply(Command::PatchZone { ids: vec![lyre], pan: Some([0.25, 0.75]), tilt: None }).unwrap();
+        nudge(1.0);
+        assert_eq!([pan(lyre) - before[0], pan(two) - before[1]], [243, 121]);
+        nudge(1000.0);
+        assert_eq!([pan(lyre), pan(two)], [65535, 65535]);
+        assert!(e.apply(Command::ProgNudge { attr: Attr::Dimmer, deg: 1.0 }).is_err());
     }
 
     /// Playbacks en attente : rien ne bouge avant le lancement, qui remplace tout ce qui jouait.
