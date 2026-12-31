@@ -2,9 +2,10 @@
   // Projets : nouveau, ouvrir, enregistrer, enregistrer sous, exporter, importer, supprimer.
   // Lit dmx.project (nom, modifié) et dmx.projects (liste) ; les actions passent par
   // project.ts (commandes projectSave / projectNew / projectOpen / projectDelete).
-  // Export et import passent par HTTP (/api/project/export, /api/project/import).
+  // Export et import passent par HTTP (/api/project/export, /api/project/import) : un paquet
+  // .lumidmx contient le projet, ses fixtures, ses musiques, ses gobos et ses formes 3D.
   import { dmx, cmd } from './dmx.svelte';
-  import { saveProject, newProject, openProject, deleteProject, importProject } from './project';
+  import { saveProject, newProject, openProject, deleteProject, importProject, confirmDiscard, packageContents, describe } from './project';
 
   import AssistantPanel from './AssistantPanel.svelte';
 
@@ -12,9 +13,48 @@
 
   const fmt = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' });
 
-  async function onFile(e: Event) {
+  // Export / import : opération en cours, compte rendu, ou choix à faire (éléments différents sur ce PC).
+  let busy = $state('');
+  let report = $state<{ text: string; missing: string[]; error?: boolean } | null>(null);
+  let choice = $state<{ file: File; conflicts: string[] } | null>(null);
+
+  async function run(label: string, work: () => Promise<void>) {
+    busy = label;
+    report = null;
+    choice = null;
+    try {
+      await work();
+    } catch (e) {
+      report = { text: e instanceof TypeError ? 'Moteur injoignable, ou fichier illisible.' : (e as Error).message, missing: [], error: true };
+    }
+    busy = '';
+  }
+
+  const exportPackage = () =>
+    run('Préparation du paquet…', async () => {
+      const c = await packageContents();
+      const a = document.createElement('a');
+      a.href = '/api/project/export';
+      a.download = '';
+      a.click();
+      const size = c.bytes >= 1e5 ? ` (${(c.bytes / 1e6).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Mo)` : '';
+      report = { text: `Paquet : le projet${describe(c) ? `, ${describe(c)}` : ''}${size}. Le téléchargement démarre.`, missing: c.missing };
+    });
+
+  const doImport = (file: File, replace?: boolean) =>
+    run(`Import de « ${file.name} »…`, async () => {
+      const r = await importProject(file, replace);
+      if ('conflicts' in r) {
+        choice = { file, conflicts: r.conflicts };
+        return;
+      }
+      const added = describe(r.added);
+      report = { text: `« ${r.name} » est importé et ouvert. ${added ? `Ajouté sur ce PC : ${added}.` : 'Rien d’autre à ajouter sur ce PC.'}`, missing: r.missing };
+    });
+
+  function onFile(e: Event) {
     const f = (e.currentTarget as HTMLInputElement).files?.[0];
-    if (f) await importProject(f);
+    if (f && confirmDiscard(`Importer « ${f.name} »`)) doImport(f);
     fileInput.value = '';
   }
 </script>
@@ -34,13 +74,47 @@
       <button onclick={() => saveProject(true)}>Enregistrer sous…</button>
       <button onclick={newProject}>Nouveau</button>
       <span class="sep"></span>
-      <a class="btn" href="/api/project/export" download>Exporter (fichier)</a>
-      <button onclick={() => fileInput.click()}>Importer un fichier…</button>
-      <input bind:this={fileInput} type="file" accept=".json" hidden onchange={onFile} />
+      <button disabled={!!busy} onclick={exportPackage}>Exporter le paquet complet</button>
+      <button disabled={!!busy} onclick={() => fileInput.click()}>Importer…</button>
+      <input bind:this={fileInput} type="file" accept=".lumidmx,.json,.zip" hidden onchange={onFile} />
     </div>
+    {#if busy}
+      <p class="io" role="status">{busy}</p>
+    {:else if choice}
+      <div class="io warn" role="alertdialog" aria-label="Éléments différents sur ce PC">
+        <p>Ce PC a déjà ces éléments, mais dans une version différente de celle du paquet :</p>
+        <ul class="plain">
+          {#each choice.conflicts as c}<li>{c}</li>{/each}
+        </ul>
+        <p>
+          Ils servent à tous les projets de ce PC. Prendre ceux du paquet rend le projet identique au PC d'origine, mais
+          peut changer vos autres projets.
+        </p>
+        <div class="actions">
+          <button class="primary" onclick={() => doImport(choice!.file, true)}>Prendre ceux du paquet</button>
+          <button onclick={() => doImport(choice!.file, false)}>Garder ceux de ce PC</button>
+          <button onclick={() => (choice = null)}>Annuler l'import</button>
+        </div>
+      </div>
+    {:else if report}
+      <div class={['io', { warn: report.error || report.missing.length > 0 }]} role="status">
+        <p>{report.text}</p>
+        {#if report.missing.length}
+          <p>Introuvable sur ce PC :</p>
+          <ul class="plain">
+            {#each report.missing as m}<li>{m}</li>{/each}
+          </ul>
+        {/if}
+      </div>
+    {/if}
     <p class="hint">
       Tout est sauvegardé automatiquement en secours : au redémarrage, vous retrouvez l'état exact, même sans avoir
-      enregistré. « Exporter » télécharge le projet pour le copier sur une autre machine.
+      enregistré.
+    </p>
+    <p class="hint">
+      Le paquet (<code>.lumidmx</code>) contient tout ce qu'il faut pour ouvrir le projet sur un autre PC : fixtures,
+      musiques des timelines, gobos et formes 3D. Sans les fichiers :
+      <a href="/api/project/export?only=project" download>projet seul (.json)</a>.
     </p>
   </section>
 
@@ -194,16 +268,34 @@
     opacity: 0.7;
     margin-left: 4px;
   }
-  .btn {
-    background: var(--panel);
-    color: var(--text);
+  .io {
+    margin: 0;
+    padding: 10px 12px;
     border: 1px solid var(--line);
+    border-left: 3px solid var(--muted);
     border-radius: 6px;
-    padding: 7px 12px;
-    text-decoration: none;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font-size: 13px;
   }
-  .btn:hover {
-    border-color: var(--muted);
+  .io.warn {
+    border-left-color: var(--accent);
+  }
+  .io p {
+    margin: 0;
+  }
+  ul.plain {
+    list-style: disc;
+    border: none;
+    padding-left: 20px;
+    max-height: 160px;
+    overflow-y: auto;
+  }
+  ul.plain li {
+    display: list-item;
+    padding: 1px 0;
+    border: none;
   }
   .hint {
     font-size: 12px;

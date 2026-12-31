@@ -474,6 +474,21 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Met de côté (`.bak`, plus lus) les fichiers du dossier utilisateur qui définissent cette fixture,
+/// avant de la remplacer : quel que soit leur nom, ils passeraient sinon devant la nouvelle version.
+pub fn set_aside(user_dir: &Path, key: &str) -> Result<(), String> {
+    let mut files = vec![];
+    walk(user_dir, &mut files);
+    for p in files {
+        let hint = p.parent().filter(|d| *d != user_dir).and_then(|d| d.file_name()).map(|s| s.to_string_lossy().into_owned());
+        let def = fs::read(&p).ok().and_then(|d| Library::parse_bytes(&p.display().to_string(), &d, hint.as_deref(), "").ok());
+        if def.is_some_and(|d| d.key == key) {
+            fs::rename(&p, p.with_extension("bak")).map_err(|e| format!("{} : {e}", p.display()))?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

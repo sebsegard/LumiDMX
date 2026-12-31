@@ -63,6 +63,7 @@ flowchart LR
 | `src/fixture/` | bibliothèque de définitions (QLC+ `.qxf`, Open Fixture Library `.json`) |
 | `src/server.rs` | interface embarquée, API HTTP, WebSocket |
 | `src/project.rs` | fichiers de projet, sauvegarde automatique |
+| `src/package.rs` | paquet `.lumidmx` : export et import d'un projet avec ses fixtures, musiques, gobos et formes 3D |
 | `src/connect.rs` | « Connecter une IA » : réglages de Claude et ChatGPT, présence des assistants |
 | `src/shapes.rs` | formes 3D de l'utilisateur (`data/shapes/` : modèles `.glb` et recettes de pièces) |
 | `src/stage.rs` | plateau 3D (salle, décor, emplacement des projecteurs) |
@@ -340,7 +341,7 @@ serveur. Détails : [MCP.md](MCP.md).
 | `fixtures/` | définitions ajoutées ou modifiées (QLC+ / OFL) |
 | `audio/` | musiques des timelines |
 | `gobos/` | images de gobos ajoutées |
-| `shapes/` | formes 3D ajoutées (communes à tous les projets, à copier avec eux sur un autre PC) |
+| `shapes/` | formes 3D ajoutées (communes à tous les projets, jointes au paquet d'export) |
 | `artnet.json` | réglages de sortie de ce PC (Art-Net, univers USB) |
 | `sound.json` | son en direct de ce PC (entrée audio, sensibilité, suivi du tempo) |
 | `mcp.json` | mode spectacle (assistants IA en lecture seule) |

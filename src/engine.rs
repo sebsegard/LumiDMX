@@ -40,6 +40,7 @@ use crate::fx::{self, Effect, FxCategory, FxEngine, FxPatch, FxShape, FxSpec};
 use crate::midimap::{self, KeyMap, MidiAction, MidiMap, MidiMsg, MsgKind};
 use crate::playback::{PbState, Playbacks};
 use crate::timeline::{Clip, ClipTarget, Setlist, Timeline, TimelinePatch};
+use crate::package;
 use crate::project::{self, ProjectInfo};
 use crate::show::{
     self, ButtonMode, Chaser, ChaserMode, FixtureView, Group, ItemKind, LiveLayout, Playback, Preset, PresetKind, QuickButton, QuickConfig, QuickKind, Resolved, Scene, SceneSummary,
@@ -3527,18 +3528,59 @@ impl Engine {
         self.emit(ev);
     }
 
-    /// Projet courant sous forme de fichier téléchargeable : (nom de fichier, contenu JSON).
-    pub fn export_project(&self) -> (String, String) {
+    /// Nom et copie du projet courant (l'état n'est pas gardé verrouillé pendant l'export).
+    fn project_copy(&self) -> (String, Show) {
         let s = self.state.lock().unwrap();
-        let name = s.project.clone().unwrap_or_else(|| "Sans titre".into());
-        (format!("{name}.lumidmx.json"), project::to_json(Some(&name), false, &s.show))
+        (s.project.clone().unwrap_or_else(|| "Sans titre".into()), s.show.clone())
     }
 
-    /// Importe un fichier de projet : il est enregistré dans `data/projects/` puis ouvert.
-    pub fn import_project(&self, filename: &str, data: &[u8]) -> Result<String, String> {
-        let text = String::from_utf8_lossy(data);
-        let mut file = project::parse(text.trim_start_matches('\u{feff}'))?;
-        file.show.normalize();
+    /// Projet courant seul, sans ses fichiers : (nom de fichier, contenu JSON).
+    pub fn export_project(&self) -> (String, String) {
+        let (name, show) = self.project_copy();
+        (format!("{name}.lumidmx.json"), project::to_json(Some(&name), false, &show))
+    }
+
+    /// Paquet du projet courant, avec ses fixtures, musiques, gobos et formes : (nom de fichier, contenu).
+    pub fn export_package(&self) -> Result<(String, Vec<u8>), String> {
+        let (name, show) = self.project_copy();
+        let zip = package::build(&name, &show, &self.data_dir, &|k| self.library.read().unwrap().get(k), &self.shapes())?;
+        Ok((format!("{name}.{}", package::EXT), zip))
+    }
+
+    /// Ce que contiendra le paquet du projet courant, et ce qui manque sur ce PC.
+    pub fn package_contents(&self) -> package::Contents {
+        package::contents(&self.project_copy().1, &self.data_dir, &|k| self.library.read().unwrap().get(k), &self.shapes())
+    }
+
+    /// Importe un paquet (.lumidmx) ou un projet seul (.json) : ses fichiers sont copiés dans `data/`,
+    /// puis il est enregistré dans `data/projects/` et ouvert. `replace` : que faire des fixtures,
+    /// gobos et formes différents sur ce PC (None : les signaler sans rien importer).
+    pub fn import_project(&self, filename: &str, data: &[u8], replace: Option<bool>) -> Result<package::Imported, package::Refused> {
+        let mut added = package::Added::default();
+        let file = if package::is_package(data) {
+            let mut pkg = package::open(data)?;
+            let defs = |k: &str| self.library.read().unwrap().get(k);
+            if replace.is_none() {
+                let list = pkg.conflicts(&self.data_dir, &defs, &self.shapes());
+                if !list.is_empty() {
+                    return Err(package::Refused::Conflicts(list));
+                }
+            }
+            let replace = replace.unwrap_or(false);
+            added = pkg.install(&self.data_dir, &defs, replace)?;
+            for (shape, glb) in pkg.shapes_to_save(&self.data_dir, &self.shapes(), replace) {
+                self.save_shape(shape, glb, replace)?;
+                added.shapes += 1;
+            }
+            if added.fixtures > 0 {
+                self.reload_library();
+            }
+            pkg.project
+        } else {
+            let mut file = project::parse(String::from_utf8_lossy(data).trim_start_matches('\u{feff}'))?;
+            file.show.normalize();
+            file
+        };
         let stem = Path::new(filename).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let stem = stem.trim_end_matches(".json").trim_end_matches(".lumidmx").to_string();
         let wanted = file.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or(stem);
@@ -3559,8 +3601,8 @@ impl Engine {
         for e in evs {
             self.emit(e);
         }
-        tracing::info!("projet importé : {name}");
-        Ok(name)
+        tracing::info!("projet importé : {name} ({added:?})");
+        Ok(package::Imported { name, added, missing: self.package_contents().missing })
     }
 
     /// Liste de la bibliothèque de fixtures (pour le choix au patch).
@@ -5914,12 +5956,88 @@ mod tests {
         // Export puis import : nouveau nom pour ne pas écraser
         let (filename, json) = e.export_project();
         assert_eq!(filename, "Concert.lumidmx.json");
-        let name = e.import_project(&filename, json.as_bytes()).unwrap();
+        let name = e.import_project(&filename, json.as_bytes(), None).unwrap().name;
         assert_eq!(name, "Concert (2)");
         assert_eq!(project::list(&dir).len(), 2);
 
         e.apply(Command::ProjectDelete { name: "Concert (2)".into() }).unwrap();
         assert_eq!(project::list(&dir).len(), 1);
         assert!(e.state.lock().unwrap().dirty); // projet ouvert supprimé → à réenregistrer
+    }
+
+    /// Paquet : le projet s'ouvre complet sur un PC vierge, et n'écrase rien sans accord.
+    #[test]
+    fn packages() {
+        let e = engine();
+        let dir = e.data_dir.clone();
+        let qxf = |red: &str| {
+            let d: EditDef = serde_json::from_value(serde_json::json!({
+                "manufacturer": "Essai", "model": "Spot", "kind": "Moving Head",
+                "channels": [{ "name": red, "attr": "red" }, { "name": "Gobo", "attr": "gobo", "caps": [{ "min": 0, "max": 255, "name": "Étoile", "image": "user/étoile.png" }] }],
+                "modes": [{ "name": "2 canaux", "channels": [red, "Gobo"] }]
+            }))
+            .unwrap();
+            qxf::write(&d)
+        };
+        e.import_fixture("mon spot.qxf", qxf("Rouge").as_bytes()).unwrap();
+        for (sub, name, body) in [("gobos", "étoile.png", "image"), ("audio", "Été (live).mp3", "musique"), ("audio", "autre.mp3", "pas utilisée")] {
+            fs::create_dir_all(dir.join(sub)).unwrap();
+            fs::write(dir.join(sub).join(name), body).unwrap();
+        }
+        let shape: crate::shapes::Shape =
+            serde_json::from_str(r#"{"label":"Harpe","size":[1,2,1],"parts":[{"form":"box","pos":[0,1,0],"size":[1,2,1]}]}"#).unwrap();
+        e.save_shape(shape, None, false).unwrap();
+        add(&e, "essai/spot", "2 canaux", 1);
+        add(&e, "generic/rgb", "3 canaux", 10);
+        {
+            let mut s = e.state.lock().unwrap();
+            let mut t = Timeline::new(50, "Morceau".into());
+            t.audio = Some("Été (live).mp3".into());
+            let mut lost = Timeline::new(51, "Perdu".into());
+            lost.audio = Some("absent.mp3".into());
+            s.show.timelines.extend([t, lost]);
+            s.show.stage.objects.push(crate::stage::StageObject { id: 1, kind: "xharpe".into(), name: "".into(), pos: [0.0; 3], rot: [0.0; 3], size: [1.0; 3], color: None });
+        }
+        e.apply(Command::ProjectSave { name: Some("Gala".into()) }).unwrap();
+        let c = e.package_contents();
+        assert_eq!((c.fixtures, c.audio, c.gobos, c.shapes), (2, 1, 1, 1));
+        assert_eq!(c.missing, ["musique absent.mp3"]);
+        let (filename, zip) = e.export_package().unwrap();
+        assert_eq!(filename, "Gala.lumidmx");
+
+        // PC vierge.
+        let dir2 = dir.with_file_name(format!("{}-vierge", dir.file_name().unwrap().to_string_lossy()));
+        let _ = fs::remove_dir_all(&dir2);
+        let b = Engine::new(dir2.clone());
+        let r = b.import_project(&filename, &zip, None).unwrap();
+        assert_eq!(r.name, "Gala");
+        assert_eq!(r.added, package::Added { fixtures: 1, audio: 1, gobos: 1, shapes: 1 }); // générique : déjà intégrée
+        assert_eq!(r.missing, ["musique absent.mp3"]);
+        assert_eq!(fs::read(dir2.join("audio/Été (live).mp3")).unwrap(), b"musique");
+        assert_eq!(b.state.lock().unwrap().resolved.len(), 2);
+        assert_eq!(b.shapes().len(), 1);
+        // Une deuxième fois : tout est déjà là.
+        assert_eq!(b.import_project(&filename, &zip, None).unwrap().added, package::Added::default());
+
+        // Mêmes noms, contenus différents : rien n'est touché sans réponse.
+        fs::remove_file(dir2.join("fixtures/essai-spot.qxf")).unwrap();
+        b.import_fixture("mon spot.qxf", qxf("Red").as_bytes()).unwrap();
+        fs::write(dir2.join("audio/Été (live).mp3"), "un autre morceau").unwrap();
+        let before = project::list(&dir2).len();
+        match b.import_project(&filename, &zip, None) {
+            Err(package::Refused::Conflicts(l)) => assert_eq!(l, ["fixture Essai Spot"]),
+            r => panic!("{r:?}"),
+        }
+        assert_eq!(project::list(&dir2).len(), before);
+        let red = |b: &Engine| b.fixture_def("essai/spot").unwrap().channels[0].name.clone();
+        // Garder : fixture inchangée ; la musique différente arrive à côté et le projet la suit.
+        let r = b.import_project(&filename, &zip, Some(false)).unwrap();
+        assert_eq!((red(&b).as_str(), r.added.audio), ("Red", 1));
+        assert_eq!(b.state.lock().unwrap().show.timelines[0].audio.as_deref(), Some("Été (live) (2).mp3"));
+        assert_eq!(fs::read(dir2.join("audio/Été (live).mp3")).unwrap(), b"un autre morceau");
+        // Remplacer : celle du paquet, l'ancienne est mise de côté.
+        b.import_project(&filename, &zip, Some(true)).unwrap();
+        assert_eq!(red(&b), "Rouge");
+        assert!(dir2.join("fixtures/mon spot.bak").exists());
     }
 }

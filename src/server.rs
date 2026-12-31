@@ -10,6 +10,7 @@
 
 use crate::engine::{Command, Engine, Event};
 use crate::fixture::EditDef;
+use crate::package::Refused;
 use axum::{
     body::Bytes,
     extract::{
@@ -87,8 +88,10 @@ pub fn router(engine: Arc<Engine>, net: NetInfo) -> Router {
         .route("/api/gobos", get(gobo_list))
         .route("/api/gobos/upload", post(gobo_upload))
         .route("/gobos/{*path}", get(gobo_file))
+        // Paquet complet (`?only=project` : le projet seul, en JSON) ; `contents` : ce qu'il contiendra.
         .route("/api/project/export", get(project_export))
-        .route("/api/project/import", post(project_import))
+        .route("/api/project/contents", get(project_contents))
+        .route("/api/project/import", post(project_import).layer(axum::extract::DefaultBodyLimit::max(crate::package::MAX_BYTES)))
         // Musiques des timelines (jusqu'à 200 Mo).
         .route("/api/audio/upload", post(audio_upload).layer(axum::extract::DefaultBodyLimit::max(200 * 1024 * 1024)))
         .route("/audio/{name}", get(audio_file))
@@ -281,15 +284,19 @@ async fn gobo_list(State(engine): State<Arc<Engine>>) -> Response {
     Json(list).into_response()
 }
 
+/// Nom de fichier de gobo sûr (pas de dossier ni de remontée), avec une extension connue.
+pub fn gobo_name(raw: &str) -> Option<String> {
+    let base = std::path::Path::new(raw).file_name()?.to_string_lossy().into_owned();
+    let safe: String = base.chars().map(|c| if c.is_alphanumeric() || "._-".contains(c) { c } else { '_' }).collect();
+    (!safe.starts_with('.') && gobo_ext_ok(&safe)).then_some(safe)
+}
+
 /// Ajout d'une image de gobo. Le nom est réduit à un nom de fichier simple et sûr
 /// (pas de chemin, caractères limités) avant écriture dans le dossier des gobos.
 async fn gobo_upload(State(engine): State<Arc<Engine>>, Query(q): Query<HashMap<String, String>>, body: Bytes) -> Response {
-    let raw = q.get("name").cloned().unwrap_or_default();
-    let base = std::path::Path::new(&raw).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let safe: String = base.chars().map(|c| if c.is_alphanumeric() || "._-".contains(c) { c } else { '_' }).collect();
-    if safe.starts_with('.') || !gobo_ext_ok(&safe) {
+    let Some(safe) = gobo_name(q.get("name").map(String::as_str).unwrap_or("")) else {
         return (StatusCode::BAD_REQUEST, "image attendue : svg, png, jpg, webp ou gif").into_response();
-    }
+    };
     if body.len() > 2 * 1024 * 1024 {
         return (StatusCode::BAD_REQUEST, "image trop lourde (2 Mo maximum)").into_response();
     }
@@ -322,9 +329,30 @@ async fn gobo_file(State(engine): State<Arc<Engine>>, axum::extract::Path(path):
     }
 }
 
-/// Téléchargement du projet courant (fichier .lumidmx.json autonome).
-async fn project_export(State(engine): State<Arc<Engine>>) -> Response {
-    let (filename, json) = engine.export_project();
+async fn project_contents(State(engine): State<Arc<Engine>>) -> Response {
+    match tokio::task::spawn_blocking(move || engine.package_contents()).await {
+        Ok(c) => Json(c).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+/// Téléchargement du projet courant : paquet .lumidmx (voir package.rs), ou .lumidmx.json.
+async fn project_export(State(engine): State<Arc<Engine>>, Query(q): Query<HashMap<String, String>>) -> Response {
+    let alone = q.get("only").is_some_and(|v| v == "project");
+    let work = move || {
+        if alone {
+            let (name, json) = engine.export_project();
+            return Ok((name, json.into_bytes()));
+        }
+        engine.export_package()
+    };
+    let (filename, body) = match tokio::task::spawn_blocking(work).await {
+        Ok(Ok(r)) => r,
+        Ok(Err(msg)) => return (StatusCode::BAD_REQUEST, msg).into_response(),
+        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    };
+    // Paquet : type neutre, pour qu'aucun navigateur ne le décompresse ou n'ajoute « .zip ».
+    let (mime, plain) = if alone { ("application/json; charset=utf-8", "projet.lumidmx.json") } else { ("application/octet-stream", "projet.lumidmx") };
     // Nom de fichier encodé (RFC 5987) pour les accents.
     let encoded: String = filename
         .bytes()
@@ -338,24 +366,27 @@ async fn project_export(State(engine): State<Arc<Engine>>) -> Response {
         .collect();
     (
         [
-            (header::CONTENT_TYPE, "application/json; charset=utf-8".to_string()),
-            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"projet.lumidmx.json\"; filename*=UTF-8''{encoded}")),
+            (header::CONTENT_TYPE, mime.to_string()),
+            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{plain}\"; filename*=UTF-8''{encoded}")),
         ],
-        json,
+        body,
     )
         .into_response()
 }
 
-/// Import d'un projet exporté ; renvoie le nom sous lequel il a été enregistré.
+/// Import d'un projet exporté ; renvoie `package::Imported`. Des fixtures, gobos ou formes différents
+/// sur ce PC : 409 avec leur liste, et l'interface renvoie le fichier avec `?replace=1` ou `0`.
 async fn project_import(
     State(engine): State<Arc<Engine>>,
     Query(q): Query<HashMap<String, String>>,
     body: Bytes,
 ) -> Response {
     let name = q.get("name").cloned().unwrap_or_default();
-    match tokio::task::spawn_blocking(move || engine.import_project(&name, &body)).await {
-        Ok(Ok(name)) => Json(serde_json::json!({ "name": name })).into_response(),
-        Ok(Err(msg)) => (StatusCode::BAD_REQUEST, msg).into_response(),
+    let replace = q.get("replace").map(|v| v == "1");
+    match tokio::task::spawn_blocking(move || engine.import_project(&name, &body, replace)).await {
+        Ok(Ok(r)) => Json(r).into_response(),
+        Ok(Err(Refused::Conflicts(list))) => (StatusCode::CONFLICT, Json(list)).into_response(),
+        Ok(Err(Refused::Error(msg))) => (StatusCode::BAD_REQUEST, msg).into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
@@ -363,7 +394,7 @@ async fn project_import(
 const AUDIO_EXT: &[&str] = &["mp3", "wav", "flac"];
 
 /// Nom de fichier audio sûr (pas de dossier ni de remontée), avec une extension connue.
-fn audio_name(raw: &str) -> Option<String> {
+pub fn audio_name(raw: &str) -> Option<String> {
     let base = std::path::Path::new(raw).file_name()?.to_string_lossy().into_owned();
     let safe: String = base.chars().map(|c| if c.is_alphanumeric() || "._- ()'&+,".contains(c) { c } else { '_' }).collect();
     let ext = std::path::Path::new(&safe).extension()?.to_str()?.to_ascii_lowercase();

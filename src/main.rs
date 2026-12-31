@@ -21,6 +21,7 @@ mod fx;
 mod mcp;
 mod midi;
 mod midimap;
+mod package;
 mod playback;
 mod project;
 mod server;

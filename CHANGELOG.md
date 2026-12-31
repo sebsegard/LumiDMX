@@ -3,6 +3,15 @@
 Les nouveautés de LumiDMX, de la plus récente à la plus ancienne. Le [README](README.md) donne
 la synthèse des fonctions ; ce fichier détaille ce qui change d'une version à l'autre.
 
+## 0.4.1 (31 décembre 2026)
+
+- **Paquet de projet complet** (onglet Projet) : l'export donne un seul fichier `.lumidmx` avec le projet,
+  les fixtures qu'il utilise, les musiques de ses timelines, ses gobos et ses formes 3D. L'import remet
+  tout en place sur un autre PC. Ce qui manque est signalé à l'export et à l'import.
+- À l'import, rien n'est écrasé sans accord : si une fixture du PC est différente, LumiDMX demande laquelle
+  garder ; une musique différente de même nom est ajoutée à côté.
+- Import : la limite de 2 Mo par fichier passe à 1 Go. Les projets seuls (`.json`) restent acceptés.
+
 ## 0.4.0 (30 décembre 2026)
 
 ### Assistants IA

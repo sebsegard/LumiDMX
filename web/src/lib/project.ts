@@ -3,7 +3,7 @@
 // sérialisé par le moteur ; l'interface ne fait que demander confirmation puis
 // envoyer projectSave / projectNew / projectOpen / projectDelete. Le drapeau
 // « modifié » (dmx.project.dirty) est tenu par le moteur.
-import { dmx, cmd, showError } from './dmx.svelte';
+import { dmx, cmd } from './dmx.svelte';
 
 /** Demande confirmation si des modifications ne sont pas enregistrées. */
 export function confirmDiscard(action: string): boolean {
@@ -39,9 +39,37 @@ export function deleteProject(name: string) {
   if (confirm(`Supprimer définitivement le projet « ${name} » ?`)) cmd({ t: 'projectDelete', name });
 }
 
-/** Importe un fichier projet par HTTP (trop gros pour la WebSocket) ; le moteur l'ouvre et diffuse l'état. */
-export async function importProject(file: File): Promise<void> {
-  if (!confirmDiscard(`Importer « ${file.name} »`)) return;
-  const r = await fetch(`/api/project/import?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file });
-  if (!r.ok) showError(await r.text());
+/** Éléments d'un paquet : à l'export (ce qu'il contient) ou à l'import (ce qui a été ajouté). */
+export interface Items { fixtures: number; audio: number; gobos: number; shapes: number }
+
+/** « 9 modèles de fixtures, 6 musiques » ; vide s'il n'y a rien. */
+export function describe(i: Items): string {
+  const n = (k: number, one: string, many: string) => (k ? [`${k} ${k > 1 ? many : one}`] : []);
+  return [
+    ...n(i.fixtures, 'modèle de fixture', 'modèles de fixtures'),
+    ...n(i.audio, 'musique', 'musiques'),
+    ...n(i.gobos, 'gobo', 'gobos'),
+    ...n(i.shapes, 'forme 3D', 'formes 3D'),
+  ].join(', ');
+}
+
+/** Ce que contiendra le paquet du projet en cours, et ce qui manque sur ce PC. */
+export async function packageContents(): Promise<Items & { bytes: number; missing: string[] }> {
+  const r = await fetch('/api/project/contents');
+  if (!r.ok) throw new Error(await r.text());
+  return r.json();
+}
+
+export type ImportResult = { name: string; added: Items; missing: string[] } | { conflicts: string[] };
+
+/** Importe un paquet .lumidmx ou un projet .json par HTTP ; le moteur l'ouvre et diffuse l'état.
+    `replace` : réponse de l'utilisateur quand ce PC a des éléments différents (`conflicts`). */
+export async function importProject(file: File, replace?: boolean): Promise<ImportResult> {
+  const q = new URLSearchParams({ name: file.name });
+  if (replace !== undefined) q.set('replace', replace ? '1' : '0');
+  const r = await fetch(`/api/project/import?${q}`, { method: 'POST', body: file });
+  if (r.status === 409) return { conflicts: await r.json() };
+  if (r.status === 413) throw new Error('Fichier trop gros (1 Go maximum)');
+  if (!r.ok) throw new Error(await r.text());
+  return r.json();
 }

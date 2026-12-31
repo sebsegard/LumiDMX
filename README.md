@@ -114,13 +114,15 @@ version : [CHANGELOG.md](CHANGELOG.md).
   placés et orientés à la souris ; modes Édition / Live.
 - **Vue lux** (éclairement en fausses couleurs, relevés au clic), **zones** pan / tilt des lyres.
 - **⏺ Vidéo** : enregistrement MP4 de la vue, avec la musique de la timeline.
-- **Import de formes** `.glb` (Blender, bibliothèques 3D) pour ajouter ses propres éléments. Elles restent
-  sur le PC : pour ouvrir le projet ailleurs, copier aussi le dossier `data/shapes/`.
+- **Import de formes** `.glb` (Blender, bibliothèques 3D) pour ajouter ses propres éléments. Elles
+  partent avec le projet dans le paquet d'export.
 - Qualité réglable par appareil (haute / moyenne / basse) ; la 3D est chargée à la demande et ne
   ralentit pas le moteur.
 
 ### Projets
-- Nouveau, ouvrir, enregistrer (Ctrl+S), enregistrer sous (Ctrl+Maj+S), exporter / importer.
+- Nouveau, ouvrir, enregistrer (Ctrl+S), enregistrer sous (Ctrl+Maj+S).
+- **Paquet complet** (`.lumidmx`) : l'export réunit le projet, ses fixtures, les musiques de ses
+  timelines, ses gobos et ses formes 3D ; l'import remet tout en place sur un autre PC.
 - **Sauvegarde automatique** permanente : au redémarrage, on reprend exactement où on en était.
 - Un projet contient patch, groupes, scènes, chasers, playbacks, plateau 3D, boutons rapides,
   mappings MIDI, timelines et enchaînement.

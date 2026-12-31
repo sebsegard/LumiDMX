@@ -14,7 +14,8 @@ Le moteur détient tout l'état ; l'interface envoie des commandes et affiche le
   trames `render_at`, timeline, enchaînement, MIDI). Gros fichier : chercher par nom de fonction.
 - `src/show.rs` (contenu d'un projet), `playback.rs`, `fx.rs`, `timeline.rs`, `audio.rs`,
   `dmx/` (sortie OpenDMX D2XX / série, Art-Net), `midi.rs` + `midimap.rs`, `fixture/` (QLC+ / OFL),
-  `server.rs` (HTTP, WebSocket, API), `project.rs`, `stage.rs`, `tls.rs`.
+  `server.rs` (HTTP, WebSocket, API), `project.rs`, `package.rs` (paquet d'export `.lumidmx`),
+  `stage.rs`, `tls.rs`.
 - `src/sound.rs` : son en direct (entrée audio via `rodio::cpal`, analyse : bandes, kick, tempo,
   phase), contrôleur virtuel « Son (entrée audio) » injecté dans les mappings MIDI
   (`Engine::sound_tick`, `midi_msg` sans apprentissage). Presets : `show::Preset` + `Scene::refs`
