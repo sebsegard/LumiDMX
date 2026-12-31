@@ -1,10 +1,12 @@
 # Application Android (prototype) : compile le .apk et l'essaie dans un émulateur.
-# Résultat à télécharger dans l'onglet Actions (« Artifacts » du run) ; pas encore dans les releases.
+# Résultat à télécharger dans l'onglet Actions (« Artifacts » du run) ; sur une étiquette « vX.Y.Z », ajouté
+# à la release (celle de release.yml) si l'essai réussit.
 name: Android
 
 on:
   push:
     branches: [main, android]
+    tags: ["v*"]
     paths-ignore:
       - "**.md"
       - "docs/**"
@@ -16,7 +18,7 @@ permissions:
 
 concurrency:
   group: android-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   apk:
@@ -48,6 +50,7 @@ jobs:
       - name: Application
         run: |
           version="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)-dev.${GITHUB_SHA::7}"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then version="${GITHUB_REF_NAME#v}"; fi
           export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
           bash packaging/android/make-apk.sh "$version" dist
 
@@ -107,3 +110,18 @@ jobs:
           name: captures
           path: captures
           if-no-files-found: ignore
+
+  publier:
+    needs: essai
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: lumidmx-android
+          path: dist
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.apk

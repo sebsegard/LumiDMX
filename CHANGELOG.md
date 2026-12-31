@@ -3,6 +3,15 @@
 Les nouveautés de LumiDMX, de la plus récente à la plus ancienne. Le [README](README.md) donne
 la synthèse des fonctions ; ce fichier détaille ce qui change d'une version à l'autre.
 
+## 0.6.0 (31 décembre 2026)
+
+- **Application Android (prototype)** : LumiDMX complet sur une tablette, sans PC, avec sortie **Art-Net**
+  par le Wi-Fi. Live, scènes, effets, timelines avec musique, vue 3D, import et export des projets. La
+  lumière et la musique continuent écran éteint. Sans USB, MIDI, son en direct, télécommande ni assistant IA.
+  Essayée seulement sur une tablette simulée ; il faut désinstaller l'ancienne version pour installer la suivante.
+- La **télécommande** installable s'appelle maintenant **LumiRemote**, pour la distinguer de l'application
+  « Console LumiDMX ». Une télécommande déjà installée peut garder son ancien nom : la réinstaller.
+
 ## 0.5.0 (31 décembre 2026)
 
 - **macOS** (jamais testé sur un vrai Mac) : l'Open DMX est cherché tout seul, sans pilote FTDI D2XX ni

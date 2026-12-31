@@ -139,6 +139,7 @@ Dans les **Releases** du dépôt :
 | Windows | `lumidmx-X.Y.Z-windows-x64-setup.exe` | assistant : menu Démarrer, raccourci bureau, règle de pare-feu (réseau privé) |
 | Linux (Debian, Ubuntu…) | `lumidmx_X.Y.Z_amd64.deb` | `sudo apt install ./lumidmx_X.Y.Z_amd64.deb`, puis « LumiDMX » dans le menu des applications |
 | macOS (Apple Silicon et Intel) | `lumidmx-X.Y.Z-macos-universal.dmg` | glisser LumiDMX dans Applications ; à la 1re ouverture, macOS refuse : Réglages › Confidentialité et sécurité › « Ouvrir quand même » |
+| Android 8+ (tablette), **prototype** | `lumidmx-X.Y.Z-android.apk` | ouvrir le fichier sur la tablette et accepter l'installation depuis cette source ; voir [Sur tablette Android](#sur-tablette-android-sans-pc) |
 
 > **macOS : jamais testé sur un vrai Mac.** Le programme est compilé et ses tests passent sur les Mac de
 > GitHub, mais personne ne l'a encore essayé avec un Open DMX ou un vrai contrôleur MIDI. Vos retours sont
@@ -169,6 +170,16 @@ Selon le système :
 
 L'accès au « réseau local » (Art-Net) ne devrait pas être
 demandé, car macOS l'accorde aux programmes lancés dans le Terminal ; s'il l'est, accepter.
+
+#### Sur tablette Android, sans PC
+« Console LumiDMX » est LumiDMX complet dans une application. À ne pas confondre avec LumiRemote, la
+télécommande, qui commande un PC.
+- **Sortie** : Art-Net par le Wi-Fi, vers un boîtier Art-Net du même réseau. À activer en touchant l'état de la
+  sortie, dans le bandeau. Pas d'interface USB, de MIDI, de son en direct ni d'assistant IA.
+- **Projets** : sur le PC, « Exporter le paquet complet » ; sur la tablette, onglet Projet › « Importer… ».
+- **Arrêt** : bouton « Arrêter » de la notification. Le bouton retour laisse la lumière tourner.
+- **Prototype** : essayé sur une tablette simulée, pas encore avec un vrai boîtier. Pour passer à une version
+  suivante, il faut désinstaller l'ancienne, **ce qui efface ses projets** : les exporter avant.
 
 ### Archives portables
 Les releases contiennent aussi des archives (`.zip`, `.tar.gz`) : décompresser, lancer `lumidmx`

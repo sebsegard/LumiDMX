@@ -164,6 +164,8 @@ jobs:
               Réglages › Confidentialité et sécurité › « Ouvrir quand même ». Accepter ensuite que
               LumiDMX contrôle le Terminal.
 
+            - **Android 8+** (tablette, prototype) : `…-android.apk`, console complète sans PC, sortie Art-Net.
+
             **Archives portables** (`.zip`, `.tar.gz`) : décompresser et lancer `lumidmx`, puis ouvrir
             http://localhost:8080.
 
