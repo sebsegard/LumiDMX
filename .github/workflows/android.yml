@@ -43,6 +43,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: android
+          cache-on-failure: true
 
       - name: Application
         run: |
@@ -55,21 +56,48 @@ jobs:
           name: lumidmx-android
           path: dist/*.apk
 
-      - name: Émulateur
+  essai:
+    needs: apk
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_AVD_HOME: /home/runner/avd
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: lumidmx-android
+          path: dist
+
+      - name: Tablette simulée
+        timeout-minutes: 12
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
           image="system-images;android-34;google_apis;x86_64"
-          yes | "$sdk/sdkmanager" --install emulator platform-tools "$image" > /dev/null
-          echo no | "$sdk/avdmanager" create avd -n essai -k "$image" -d pixel_tablet
-          "$ANDROID_HOME/emulator/emulator" -avd essai -no-window -no-snapshot -no-boot-anim -no-audio \
+          yes | "$sdk/sdkmanager" --install emulator platform-tools "$image" > /tmp/sdk.log 2>&1 || { tail -5 /tmp/sdk.log; exit 1; }
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$sdk/avdmanager" create avd -n essai -k "$image" -d pixel_c
+          "$ANDROID_HOME/emulator/emulator" -list-avds
+          df -h / | tail -1
+          nohup "$ANDROID_HOME/emulator/emulator" -avd essai -no-window -no-snapshot -no-boot-anim -no-audio \
             -gpu swiftshader_indirect -memory 4096 -cores 4 > /tmp/emulateur.log 2>&1 &
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
-          timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          for i in $(seq 1 200); do
+            [ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && { echo "prête"; exit 0; }
+            if ! pgrep -f 'qemu-system|emulator/emulator' > /dev/null; then break; fi
+            sleep 2
+          done
+          adb devices
+          tail -40 /tmp/emulateur.log
+          echo "::error::Tablette simulée non démarrée : $(grep -iE 'error|fatal|not enough|unable|panic' /tmp/emulateur.log | tail -4 | tr '\n' ' ')"
+          exit 1
 
-      - name: Essai dans l'émulateur
+      - name: Essai dans l'émulateur      - name: Essai dans l'émulateur
         timeout-minutes: 10
         run: node packaging/android/test-apk.mjs dist/*.apk captures
 
