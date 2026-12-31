@@ -43,7 +43,7 @@ async function run() {
   shell('am start -W -n io.github.sebsegard.lumidmx/.MainActivity');
   adb('forward', 'tcp:18765', 'tcp:8765');
   const host = 'localhost:18765';
-  const info = await until('le moteur', async () => (await fetch(`http://${host}/api/info`)).json());
+  const info = await until('le moteur', async () => (await fetch(`http://${host}/api/info`)).json(), 30);
   console.log('  version', info.version);
   // Une route inconnue renvoie la page de l'interface.
   const mcp = await fetch(`http://${host}/mcp`, { method: 'POST', body: '{}' });
@@ -127,6 +127,11 @@ try {
 }
 try { shot('fin'); } catch { /* émulateur perdu */ }
 console.log('== Journal');
-console.log(adb('logcat', '-d', '-s', 'LumiDMX', 'AndroidRuntime', 'DEBUG', 'libc').split('\n').slice(-60).join('\n'));
+const log = adb('logcat', '-d', '-s', 'LumiDMX', 'AndroidRuntime:E', 'DEBUG', 'libc:F').split('\n');
+console.log(log.slice(0, 80).join('\n'));
+if (log.length > 80) console.log('…\n' + log.slice(-40).join('\n'));
+// Plantage : la cause, sans les lignes de pile, reprise dans l'annotation.
+const crash = log.filter((l) => / [EF] (AndroidRuntime|DEBUG|libc|LumiDMX) *:/.test(l) && !/\tat /.test(l)).map((l) => l.replace(/^.*?(AndroidRuntime|DEBUG|libc|LumiDMX) *: /, '').trim());
+if (crash.length) failures.push(`journal : ${crash.slice(0, 8).join(' / ')}`);
 if (failures.length) console.log(`::error::Android : ${failures.join(' ; ').replace(/\n/g, ' ').slice(0, 900)}`);
 process.exit(failures.length ? 1 : 0);

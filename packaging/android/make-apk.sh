@@ -31,7 +31,9 @@ while read -r target abi clang sysroot; do
     mkdir -p "$work/apk/lib/$abi"
     cp "target/$target/release/liblumidmx.so" "$work/apk/lib/$abi/"
     # Bibliothèque C++ du NDK, utilisée par la sortie audio (oboe).
-    if "$llvm/bin/llvm-readelf" -d "target/$target/release/liblumidmx.so" | grep -q 'libc++_shared'; then
+    needed=$("$llvm/bin/llvm-readelf" -d "target/$target/release/liblumidmx.so" | grep NEEDED)
+    echo "$abi :" $(sed 's/.*\[\(.*\)\]/\1/' <<<"$needed")
+    if [[ $needed == *'libc++_shared'* ]]; then
         cp "$llvm/sysroot/usr/lib/$sysroot/libc++_shared.so" "$work/apk/lib/$abi/"
     fi
 done <<'CIBLES'
@@ -67,3 +69,4 @@ apk="$out/lumidmx-$version-android.apk"
 rm -f "$apk.idsig"
 "$tools/apksigner" verify "$apk"
 ls -l "$apk"
+unzip -l "$apk" | grep -E "lib/|dex"
