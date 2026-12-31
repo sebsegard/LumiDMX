@@ -3,10 +3,10 @@
 Les nouveautés de LumiDMX, de la plus récente à la plus ancienne. Le [README](README.md) donne
 la synthèse des fonctions ; ce fichier détaille ce qui change d'une version à l'autre.
 
-## Prochaine version
+## 0.6.1 (31 décembre 2026)
 
 - **Sorties DMX** : l'interface USB peut être désactivée, comme l'Art-Net (cliquer sur les voyants de
-  l'en-tête). Un voyant par sortie : gris = désactivée, vert = envoie, orange = activée mais en défaut.
+  l'en-tête). Un voyant par sortie : gris = désactivée, vert = envoie, rouge = activée mais en défaut.
 - **Scènes** : boutons « Jouer », « Attente » et « Arrêter » sur les scènes, chasers et listes de cues ;
   « Charger » devient « Modifier ». Un élément absent du Live y est ajouté au premier emplacement libre.
 - **Live** : deux petits boutons sous chaque pad, « Flash » et « Attente » (plus besoin du clic droit).

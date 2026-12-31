@@ -116,7 +116,7 @@
       <button class={['tab', { on: tab === k }]} onclick={() => (tab = k)}>{label}</button>
     {/each}
   </nav>
-  <!-- Un voyant par sortie : gris = désactivée, vert = envoie, orange = activée mais en défaut. -->
+  <!-- Un voyant par sortie : gris = désactivée, vert = envoie, rouge = activée mais en défaut. -->
   <button class="status" title={outputsTitle} onclick={() => (outputPanel = true)}>
     {#if !dmx.online}
       <span class="dot err"></span><span class="error">Moteur déconnecté</span>
