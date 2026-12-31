@@ -1,0 +1,8 @@
+#!/bin/sh
+# Applique tout de suite la règle d'accès à l'Open DMX, même si l'interface est déjà branchée.
+set -e
+if [ "$1" = "configure" ] && command -v udevadm >/dev/null 2>&1; then
+    udevadm control --reload || true
+    udevadm trigger --subsystem-match=tty --action=change || true
+fi
+exit 0

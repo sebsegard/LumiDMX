@@ -1,0 +1,3 @@
+# Interface USB Open DMX (puce FTDI FT232R ou FT-X) : accès donné à l'utilisateur connecté à la session,
+# sans l'ajouter au groupe « dialout ». Le numéro du fichier doit rester sous 73 (73-seat-late.rules).
+SUBSYSTEM=="tty", KERNEL=="ttyUSB*", ATTRS{idVendor}=="0403", ATTRS{idProduct}=="6001|6015", TAG+="uaccess"

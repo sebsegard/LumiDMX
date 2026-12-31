@@ -1,6 +1,6 @@
 [package]
 name = "lumidmx"
-version = "0.4.1"
+version = "0.4.2"
 edition = "2021"
 description = "Console lumière DMX : live + pré-enregistré, MIDI, télécommande web"
 license = "GPL-3.0-or-later"
@@ -38,6 +38,7 @@ license-file = ["LICENSE", "0"]
 section = "sound"
 priority = "optional"
 depends = "$auto"
+maintainer-scripts = "packaging/linux/"
 extended-description = """\
 Console lumière DMX : jeu en direct, scènes, effets au tempo, shows calés sur la musique, \
 contrôleurs MIDI, télécommande tactile et visualiseur 3D. Sorties Open DMX (FTDI) et Art-Net. \
@@ -45,6 +46,7 @@ Lancer « LumiDMX » depuis le menu des applications : l'interface s'ouvre dans 
 assets = [
     ["target/release/lumidmx", "usr/bin/", "755"],
     ["packaging/linux/lumidmx.desktop", "usr/share/applications/", "644"],
+    ["packaging/linux/70-lumidmx.rules", "usr/lib/udev/rules.d/", "644"],
     ["web/public/icons/icon-512.png", "usr/share/icons/hicolor/512x512/apps/lumidmx.png", "644"],
     ["README.md", "usr/share/doc/lumidmx/", "644"],
     ["docs/ARCHITECTURE.md", "usr/share/doc/lumidmx/", "644"],

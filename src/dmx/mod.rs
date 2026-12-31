@@ -87,18 +87,35 @@ fn open(spec: &OutputSpec) -> Result<Box<dyn DmxPort>, String> {
                     Ok(d) => return Ok(Box::new(d)),
                     Err(e) => errors.push(e),
                 },
-                Ok(_) => errors.push("aucune interface FTDI (D2XX)".into()),
+                // Sous Linux, le port série suffit : ne pas réclamer un pilote D2XX inutile.
+                _ if cfg!(target_os = "linux") => {}
+                Ok(_) => {}
+                // À distinguer d'une interface absente : sous Windows, l'Open DMX ne marchera pas sans lui.
+                Err(e) if cfg!(windows) && e.contains("introuvable") => {
+                    errors.push("pilote FTDI D2XX absent : à installer pour utiliser l'Open DMX".into())
+                }
                 Err(e) => errors.push(e),
             }
             for p in serial::candidates() {
                 match serial::SerialDmx::open(&p) {
                     Ok(d) => return Ok(Box::new(d)),
-                    Err(e) => errors.push(e),
+                    Err(e) => errors.push(linux_hint(&p, e)),
                 }
+            }
+            if errors.is_empty() {
+                errors.push("aucune interface Open DMX branchée".into());
             }
             Err(errors.join(" ; "))
         }
     }
+}
+
+/// Accès refusé à un port série (Linux, sans la règle udev du paquet .deb) : dire quoi faire.
+fn linux_hint(port: &str, error: String) -> String {
+    if error.to_lowercase().contains("permission denied") {
+        return format!("accès refusé à {port} : débrancher et rebrancher l'interface, ou lancer « sudo usermod -aG dialout $USER » puis redémarrer");
+    }
+    error
 }
 
 /// Affiche les interfaces détectées (option --list).

@@ -22,6 +22,13 @@ fn is_synth(name: &str) -> bool {
     n.contains("wavetable") || n.contains("gs synth") || n.contains("synthé") || n.contains("midi through")
 }
 
+/// Port ouvert par LumiDMX lui-même (ou par une autre instance). Sous Linux (ALSA), chaque connexion
+/// crée un port visible de tous : s'y connecter en créerait un nouveau à chaque recherche, jusqu'à
+/// épuiser les 192 clients du séquenceur (« open /dev/snd/seq failed: Cannot allocate memory »).
+fn is_own(name: &str) -> bool {
+    normalize(name).starts_with("lumidmx")
+}
+
 /// Lance le thread MIDI. Les connexions vivent dans ses vecteurs : retirer une connexion de la
 /// liste la ferme (Drop de midir).
 pub fn spawn(engine: Arc<Engine>) {
@@ -64,7 +71,7 @@ fn scan_inputs(engine: &Arc<Engine>, inputs: &mut Vec<(String, MidiInputConnecti
     let names: Vec<String> = ports.iter().map(|p| probe.port_name(p).unwrap_or_default()).collect();
     inputs.retain(|(n, _)| names.contains(n));
     for (port, name) in ports.iter().zip(&names) {
-        if name.is_empty() || inputs.iter().any(|(n, _)| n == name) {
+        if name.is_empty() || is_own(name) || inputs.iter().any(|(n, _)| n == name) {
             continue;
         }
         let Ok(mut mi) = MidiInput::new("lumidmx") else { continue };
@@ -89,7 +96,7 @@ fn scan_outputs(outputs: &mut Vec<(String, String, MidiOutputConnection)>) {
     let names: Vec<String> = ports.iter().map(|p| probe.port_name(p).unwrap_or_default()).collect();
     outputs.retain(|(n, _, _)| names.contains(n));
     for (port, name) in ports.iter().zip(&names) {
-        if name.is_empty() || is_synth(name) || outputs.iter().any(|(n, _, _)| n == name) {
+        if name.is_empty() || is_own(name) || is_synth(name) || outputs.iter().any(|(n, _, _)| n == name) {
             continue;
         }
         let Ok(mo) = MidiOutput::new("lumidmx") else { continue };
@@ -100,5 +107,19 @@ fn scan_outputs(outputs: &mut Vec<(String, String, MidiOutputConnection)>) {
             }
             Err(err) => tracing::warn!("sortie MIDI {name} indisponible : {err}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Noms de ports tels que les donne ALSA : « client:port n°client:n°port ».
+    #[test]
+    fn own_ports() {
+        assert!(is_own("lumidmx:lumidmx-in 128:0"));
+        assert!(is_own("lumidmx:lumidmx-out 129:0"));
+        assert!(!is_own("BCF2000:BCF2000 MIDI 1 24:0"));
+        assert!(!is_own("Midi Through:Midi Through Port-0 14:0"));
     }
 }

@@ -140,6 +140,9 @@ Dans les **Releases** du dépôt :
 | Linux (Debian, Ubuntu…) | `lumidmx_X.Y.Z_amd64.deb` | `sudo apt install ./lumidmx_X.Y.Z_amd64.deb`, puis « LumiDMX » dans le menu des applications |
 | macOS (Apple Silicon et Intel) | `lumidmx-X.Y.Z-macos-universal.dmg` | glisser LumiDMX dans Applications ; application non signée : clic droit › Ouvrir la 1re fois |
 
+La version macOS est en pause jusqu'à la 0.5 : prendre la
+[0.4.1](https://github.com/sebsegard/LumiDMX/releases/tag/v0.4.1).
+
 Le raccourci lance LumiDMX dans une fenêtre de console (le journal ; la fermer arrête LumiDMX) et
 ouvre l'interface dans le navigateur. Un second lancement ouvre simplement l'interface.
 
@@ -149,8 +152,9 @@ Les **données** (projets, fixtures ajoutées, musiques, réglages) vont dans le
 
 Selon le système :
 - **Windows** : pour l'Open DMX, installer le pilote FTDI **D2XX** (CDM).
-- **Linux** : Open DMX par le port série `/dev/ttyUSB0` (utilisateur dans le groupe `dialout`) ou par
-  D2XX (`libftd2xx`, pilote `ftdi_sio` détaché).
+- **Linux** : Open DMX par le port série `/dev/ttyUSB0`, sans pilote à installer. Le `.deb` donne l'accès
+  à l'interface ; avec l'archive portable, lancer une fois `sudo usermod -aG dialout $USER` puis
+  redémarrer. Le message d'`apt` « Download is performed unsandboxed as root » est sans conséquence.
 - **macOS** : Open DMX : lancer avec `--output /dev/cu.usbserial-…` ; Art-Net et MIDI fonctionnent
   directement.
 

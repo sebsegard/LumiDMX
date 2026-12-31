@@ -3,6 +3,17 @@
 Les nouveautés de LumiDMX, de la plus récente à la plus ancienne. Le [README](README.md) donne
 la synthèse des fonctions ; ce fichier détaille ce qui change d'une version à l'autre.
 
+## 0.4.2 (31 décembre 2026)
+
+- **Linux, MIDI** : LumiDMX se connectait à ses propres ports toutes les 2 secondes, jusqu'à saturer le
+  système (« open /dev/snd/seq failed: Cannot allocate memory »). Corrigé.
+- **Linux, Open DMX** : l'installateur `.deb` donne l'accès à l'interface USB, sans commande à taper. LumiDMX
+  ne réclame plus le pilote FTDI D2XX, inutile sous Linux, et explique quoi faire si l'accès est refusé.
+- **Windows, Open DMX** : messages plus clairs, et distincts, pour « pilote FTDI absent » et « aucune
+  interface branchée ».
+- Le paquet `.deb` est installé et démarré automatiquement à chaque fabrication.
+- **macOS** : pas de nouvelle version avant la 0.5 ; la 0.4.1 reste disponible.
+
 ## 0.4.1 (31 décembre 2026)
 
 - **Paquet de projet complet** (onglet Projet) : l'export donne un seul fichier `.lumidmx` avec le projet,
