@@ -5,7 +5,7 @@
   //  - sinon    : console complète = bandeau + une vue par onglet.
   // Le bandeau porte les commandes globales : nom du projet (clic = enregistrer),
   // état des sorties DMX (ouvre OutputPanel), TAP tempo (cmd 'tap'), sur une seule ligne,
-  // boutons rapides Strobe/Magic/Blinder, Reset (ResetButton), Blackout (cmd 'blackout') et QR code téléphone.
+  // boutons rapides Strobe/Magic/Blinder, Reset (ResetButton), Blackout (cmd 'blackout'), fenêtre 3D et QR code téléphone.
   // L'onglet courant est reflété dans l'ancre de l'URL (#live, #fx…) pour survivre au rechargement.
   // connect() ouvre ici l'unique WebSocket partagée par toutes les vues (via dmx.svelte.ts).
   import ProgrammerView from './lib/ProgrammerView.svelte';
@@ -29,7 +29,7 @@
   import QuickButtons from './lib/QuickButtons.svelte';
   import OutputPanel from './lib/OutputPanel.svelte';
   import ResetButton from './lib/ResetButton.svelte';
-  import { android } from './lib/platform';
+  import { android, openViz } from './lib/platform';
 
   connect();
 
@@ -147,6 +147,7 @@
   <button class={['danger', { on: dmx.blackout }]} onclick={() => cmd({ t: 'blackout', on: !dmx.blackout })}>
     Blackout
   </button>
+  {#if !android}<button class="phone" title="Ouvrir la vue 3D dans une fenêtre à part (2e écran)" onclick={openViz}>⧉ 3D</button>{/if}
   {#if !android}<button class="phone" title="Télécommande sur téléphone (QR code)" onclick={() => (phonePanel = true)}>📱</button>{/if}
 </header>
 {#if phonePanel}<PhonePanel onclose={() => (phonePanel = false)} />{/if}
@@ -396,6 +397,7 @@
       display: none;
     }
   }
+
   @media (max-width: 1500px) {
     .out > span:not(.dot) {
       display: none;
@@ -419,8 +421,8 @@
       padding: 6px 8px;
       font-size: 13px;
     }
-    .tab {
-      padding: 6px 7px;
+    header .tab {
+      padding: 6px 5px;
     }
   }
   @media (max-width: 800px) {

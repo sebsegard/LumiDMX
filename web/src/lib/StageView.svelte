@@ -12,6 +12,7 @@
   import { Stage3D, type Sel, type ViewPreset } from './viz/Stage3D';
   import { CATALOG } from './viz/objects';
   import ShapeImport from './ShapeImport.svelte';
+  import { openViz } from './platform';
   import { removeShape } from './api';
   import { defaultStage } from './viz/defaultStage';
   import { fixtureInfo } from './viz/fixtureState';
@@ -215,9 +216,7 @@
     changed();
   }
 
-  function openWindow() {
-    window.open('/?viz', 'lumidmx-viz', 'popup,width=1280,height=760');
-  }
+
 
   function setViewPreset(v: ViewPreset) {
     s3d?.setView(v);
@@ -306,7 +305,7 @@
       <button class={{ sel: view.workLight }} onclick={() => (view.workLight = !view.workLight)} title="Éclairage de salle pour placer les éléments">💡 Service</button>
       <button class={{ sel: lux }} onclick={() => (lux = !lux)} title="Éclairement en lux (fausses couleurs) et relevés au clic">◑ Lux</button>
       <button class={{ sel: zones }} onclick={() => (zones = !zones)} title="Contour des zones d'intervention des lyres (Programmer → Position → zone)">⌖ Zones</button>
-      <button onclick={openWindow} title="Ouvrir le visualiseur dans une fenêtre (2e écran)">⧉ Fenêtre</button>
+      <button onclick={openViz} title="Ouvrir le visualiseur dans une fenêtre (2e écran)">⧉ Fenêtre</button>
       <RecordButton s3d={s3dRef} />
     </div>
     {#if !liveView && dmx.patch.length && !stage.fixtures.length && !stage.objects.length}

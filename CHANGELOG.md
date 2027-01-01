@@ -6,6 +6,7 @@ la synthèse des fonctions ; ce fichier détaille ce qui change d'une version à
 ## Prochaine version
 
 - **Vue 3D** : dans le plateau par défaut, l'escalier monte maintenant vers la scène (il était à l'envers).
+- **Fenêtre 3D** : bouton « ⧉ 3D » dans l'en-tête, pour l'ouvrir depuis n'importe quel onglet.
 - **Vue 3D** : les blinders ont un boîtier rectangulaire et une optique par COB (« 2 Eyes »…), chacune avec sa
   propre intensité ; leur faisceau est plus large (60°). Un projecteur orienté vers une cible reste d'aplomb.
 
