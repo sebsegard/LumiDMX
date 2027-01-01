@@ -27,7 +27,7 @@ export function defaultStage(patch: FixtureView[], size: StageSize = { room: [10
   };
   const trussH = Math.min(H - 0.8, sh + 3.6);
   add('deck', 'Scène', [0, 0, back + sd / 2], [sw, sh, sd]);
-  add('stairs', 'Escalier', [sw / 2 + 0.6, 0, front - 0.6], [1, sh, 1.2], [0, -90, 0]);
+  add('stairs', 'Escalier', [sw / 2 + 0.6, 0, front - 0.6], [1, sh, 1.2], [0, 90, 0]);
   add('truss', 'Pont de contre', [0, trussH, back + 0.7], [sw + 1, 0.3, 0.3]);
   add('truss', 'Pont de face', [0, trussH, front + 0.6], [sw + 2, 0.3, 0.3]);
   for (const s of [-1, 1]) {

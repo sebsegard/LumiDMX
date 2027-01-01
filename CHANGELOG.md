@@ -3,6 +3,10 @@
 Les nouveautés de LumiDMX, de la plus récente à la plus ancienne. Le [README](README.md) donne
 la synthèse des fonctions ; ce fichier détaille ce qui change d'une version à l'autre.
 
+## Prochaine version
+
+- **Vue 3D** : dans le plateau par défaut, l'escalier monte maintenant vers la scène (il était à l'envers).
+
 ## 0.6.1 (31 décembre 2026)
 
 - **Sorties DMX** : l'interface USB peut être désactivée, comme l'Art-Net (cliquer sur les voyants de
