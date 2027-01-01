@@ -739,7 +739,9 @@ export class Stage3D {
       for (const l of n.lenses) l.visible = !this.settings.lux;
       // Rayon du cône à la distance `len` (le cône unité est mis à l'échelle r × len × r).
       const r = Math.tan(half) * len;
-      const dots = own && n.cellX && n.cellX.length > 1;
+      // La rangée de disques passe par les coordonnées d'ombre : sans ombre (au-delà du quota), la lumière
+      // blanche du motif éclairerait à plein même éteinte ; on garde alors la lumière simple ci-dessus.
+      const dots = own && n.light.castShadow && n.cellX && n.cellX.length > 1;
       if (dots) this.barProjection(n, s, tile, half, cd, k);
       else if (own) this.atlas.set(tile, s);
       // Barre : le flux est partagé entre les cellules ; en mode pixels chaque cellule a sa couleur
