@@ -52,14 +52,34 @@ async function run() {
   console.log('== Interface');
   const name = await until('la page', () => shell('cat /proc/net/unix').match(/webview_devtools_remote_\d+/)?.[0]);
   adb('forward', 'tcp:19222', `localabstract:${name}`);
-  const page = await until('la page', async () => (await (await fetch('http://localhost:19222/json')).json()).find((p) => p.type === 'page'));
+  // La page peut changer pendant son chargement, ce qui coupe la connexion : les demandes en cours échouent
+  // alors (au lieu d'attendre sans fin) et la suivante se reconnecte.
   const replies = new Map();
-  let id = 0;
-  const cdp = await socket(page.webSocketDebuggerUrl.replace(/\/\/[^/]+/, '//localhost:19222'), (m) => replies.get(m.id)?.(m));
-  const js = (expression) => new Promise((ok, ko) => {
-    replies.set(++id, (m) => (m.result?.exceptionDetails ? ko(new Error(JSON.stringify(m.result.exceptionDetails))) : ok(m.result.result.value)));
-    cdp.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true } }));
-  });
+  let id = 0, cdp = null;
+  const connect = async () => {
+    const page = (await (await fetch('http://localhost:19222/json')).json()).find((p) => p.type === 'page');
+    if (!page) throw new Error('page absente');
+    const ws = await socket(page.webSocketDebuggerUrl.replace(/\/\/[^/]+/, '//localhost:19222'), (m) => replies.get(m.id)?.(m));
+    ws.onclose = () => {
+      console.log('  connexion à la page coupée');
+      if (cdp === ws) cdp = null;
+      for (const reply of [...replies.values()]) reply({ error: { message: 'connexion à la page coupée' } });
+    };
+    cdp = ws;
+  };
+  const js = async (expression) => {
+    if (!cdp) await connect();
+    const n = ++id;
+    const m = await new Promise((ok) => {
+      const late = setTimeout(() => ok({ error: { message: 'page sans réponse après 20 s' } }), 20000);
+      replies.set(n, (r) => { clearTimeout(late); ok(r); });
+      cdp.send(JSON.stringify({ id: n, method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true } }));
+    });
+    replies.delete(n);
+    const error = m.error?.message ?? (m.result.exceptionDetails && JSON.stringify(m.result.exceptionDetails));
+    if (error) throw new Error(error);
+    return m.result.result.value;
+  };
   await until('les onglets', () => js(`document.querySelectorAll('.tab').length > 5`));
   const ui = await js(`({ tabs: [...document.querySelectorAll('.tab')].map((t) => t.innerText), phone: !!document.querySelector('.phone, .phonebar'),
     status: document.querySelector('.status').innerText, size: innerWidth + ' x ' + innerHeight, agent: navigator.userAgent.match(/Chrome\\/\\d+/)?.[0] })`);
