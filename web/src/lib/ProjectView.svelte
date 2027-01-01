@@ -9,6 +9,11 @@
   import { saveProject, newProject, openProject, deleteProject, importProject, confirmDiscard, packageContents, describe } from './project';
 
   import AssistantPanel from './AssistantPanel.svelte';
+  import QuickSettings from './QuickSettings.svelte';
+  import PhonePanel from './PhonePanel.svelte';
+  import { view3d, setView3d } from './use3d.svelte';
+
+  let phonePanel = $state(false);
 
   let fileInput: HTMLInputElement;
 
@@ -170,7 +175,44 @@
     </p>
   </section>
 
+  <section class="current">
+    <div class="title">
+      <span class="label">Boutons rapides (bandeau et télécommande)</span>
+      <h3>Strobe, Magic et Blinder</h3>
+    </div>
+    <QuickSettings />
+    <p class="hint">
+      Enregistrés avec le projet. Aussi affectables à une touche{android ? '' : ' ou une commande MIDI (onglet MIDI ⌨)'}.
+    </p>
+  </section>
+
+  <section class="current">
+    <div class="ai">
+      <div class="title">
+        <span class="label">Affichage sur ce poste</span>
+        <h3>Vue 3D</h3>
+      </div>
+      <button class={[{ primary: !view3d.on }]} onclick={() => setView3d(!view3d.on)}>{view3d.on ? 'Désactiver' : 'Activer'}</button>
+    </div>
+    <p class="hint">
+      {view3d.on ? 'Activée' : 'Désactivée'} : l'onglet 3D et le bouton « ⧉ 3D » {view3d.on ? 'sont affichés' : 'sont masqués'}. Utile à
+      couper sur un PC modeste. Le choix vaut pour cet écran seulement ; le plateau reste dans le projet.
+    </p>
+  </section>
+
   {#if !android}
+  <section class="current">
+    <div class="ai">
+      <div class="title">
+        <span class="label">Téléphone ou tablette Android</span>
+        <h3>Télécommande LumiRemote</h3>
+      </div>
+      <button onclick={() => (phonePanel = true)}>Afficher les QR codes</button>
+    </div>
+    <p class="hint">Pour installer la télécommande ou l'ouvrir dans le navigateur d'un appareil relié au même Wi-Fi.</p>
+  </section>
+  {#if phonePanel}<PhonePanel onclose={() => (phonePanel = false)} />{/if}
+
   <section class="current"><AssistantPanel /></section>
 
   <section class="current">

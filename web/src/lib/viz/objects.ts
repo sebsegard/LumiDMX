@@ -435,10 +435,11 @@ export function buildObject(kind: string, size: Vec3, color: string, seed: numbe
       const shell = mat(color, 0.4, 0.2);
       g.add(cyl(0.28, 0.45, shell, 0, 0, -0.1).rotateX(Math.PI / 2).translateY(0)); // grosse caisse
       g.children[0].position.set(0, 0.28, 0.1);
-      g.add(cyl(0.18, 0.15, shell, -0.35, 0.55, 0.25));
+      // Le batteur est derrière (−z), face au public : caisse claire et tom basse de son côté.
+      g.add(cyl(0.18, 0.15, shell, -0.35, 0.55, -0.3));
       g.add(cyl(0.15, 0.18, shell, 0.15, 0.62, -0.05));
       g.add(cyl(0.15, 0.18, shell, 0.45, 0.62, -0.05));
-      g.add(cyl(0.22, 0.4, shell, 0.65, 0.2, 0.35));
+      g.add(cyl(0.22, 0.4, shell, 0.6, 0.2, -0.4));
       for (const [x, z, y] of [[-0.75, 0.15, 0.95], [0.8, -0.3, 1.1], [-0.4, -0.45, 1.15]]) {
         g.add(cyl(0.012, y, metal, x, 0, z));
         g.add(cyl(0.22, 0.005, mat('#c9a43a', 0.3, 0.9), x, y, z, 24));
@@ -472,7 +473,7 @@ export function buildObject(kind: string, size: Vec3, color: string, seed: numbe
     }
     case 'keyboard':
       g.add(box(w, 0.12, d, m, 0, h - 0.12, 0));
-      g.add(box(w * 0.85, 0.02, d * 0.35, mat('#e8e8e8', 0.4), 0, h, d * 0.25));
+      g.add(box(w * 0.85, 0.02, d * 0.35, mat('#e8e8e8', 0.4), 0, h, -d * 0.25)); // touches côté musicien (−z)
       g.add(tube(new THREE.Vector3(-w * 0.3, 0, -d / 2), new THREE.Vector3(w * 0.3, h - 0.12, d / 2), 0.02, black));
       g.add(tube(new THREE.Vector3(w * 0.3, 0, -d / 2), new THREE.Vector3(-w * 0.3, h - 0.12, d / 2), 0.02, black));
       break;

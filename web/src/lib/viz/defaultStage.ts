@@ -43,7 +43,7 @@ export function defaultStage(patch: FixtureView[], size: StageSize = { room: [10
   add('bassamp', 'Ampli basse', [2.2, sh, back + 0.5]);
   add('keyboard', 'Clavier', [-1.9, sh, front - 1.6], undefined, [0, 25, 0]);
   for (const x of [-1.4, 0, 1.4]) {
-    add('mic', 'Micro', [x, sh, front - 0.9]);
+    add('mic', 'Micro', [x, sh, front - 0.8], undefined, [0, 180, 0]); // perche vers le chanteur
     add('person', 'Musicien', [x, sh, front - 1.25], undefined, [0, 0, 0]);
   }
   add('crowd', 'Public', [0, 0, front + 2.2 + 3.5], [Math.min(W - 1.5, 8.5), 1.75, Math.min(7, D / 2 - front - 2.5)]);

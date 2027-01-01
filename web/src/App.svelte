@@ -5,7 +5,8 @@
   //  - sinon    : console complète = bandeau + une vue par onglet.
   // Le bandeau porte les commandes globales : nom du projet (clic = enregistrer),
   // état des sorties DMX (ouvre OutputPanel), TAP tempo (cmd 'tap'), sur une seule ligne,
-  // boutons rapides Strobe/Magic/Blinder, Reset (ResetButton), Blackout (cmd 'blackout'), fenêtre 3D et QR code téléphone.
+  // boutons rapides Strobe/Magic/Blinder, Reset (ResetButton), Blackout (cmd 'blackout') et fenêtre 3D.
+  // Les réglages (boutons rapides, télécommande, vue 3D) sont dans l'onglet Projet.
   // L'onglet courant est reflété dans l'ancre de l'URL (#live, #fx…) pour survivre au rechargement.
   // connect() ouvre ici l'unique WebSocket partagée par toutes les vues (via dmx.svelte.ts).
   import ProgrammerView from './lib/ProgrammerView.svelte';
@@ -24,7 +25,7 @@
   import { saveProject } from './lib/project';
   import { onKeyDown, onKeyUp } from './lib/keys';
   import RemoteApp from './lib/RemoteApp.svelte';
-  import PhonePanel from './lib/PhonePanel.svelte';
+  import { view3d } from './lib/use3d.svelte';
   import MusicButton from './lib/MusicButton.svelte';
   import QuickButtons from './lib/QuickButtons.svelte';
   import OutputPanel from './lib/OutputPanel.svelte';
@@ -39,7 +40,7 @@
   const remote = new URLSearchParams(location.search).has('remote');
   /** Interface complète ouverte sur un téléphone : on propose la télécommande. */
   const onPhone = !android && matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 820;
-  let phonePanel = $state(false);
+
   let outputPanel = $state(false);
   let musicTempo = $derived(dmx.sound.config.enabled && dmx.sound.config.follow);
   let usbState = $derived(!dmx.artnet.config.usb_enabled ? '' : dmx.output.connected ? 'ok' : 'err');
@@ -65,7 +66,7 @@
     ['midi', 'MIDI ⌨'],
   ] as const;
   type Tab = (typeof ALL_TABS)[number][0];
-  const TABS = ALL_TABS.filter(([k]) => !(android && k === 'midi'));
+  let TABS = $derived(ALL_TABS.filter(([k]) => !(android && k === 'midi') && !(k === 'plateau' && !view3d.on)));
 
   const fromHash = (): Tab | null => {
     const h = location.hash.slice(1);
@@ -147,10 +148,10 @@
   <button class={['danger', { on: dmx.blackout }]} onclick={() => cmd({ t: 'blackout', on: !dmx.blackout })}>
     Blackout
   </button>
-  {#if !android}<button class="phone" title="Ouvrir la vue 3D dans une fenêtre à part (2e écran)" onclick={openViz}>⧉ 3D</button>{/if}
-  {#if !android}<button class="phone" title="Télécommande sur téléphone (QR code)" onclick={() => (phonePanel = true)}>📱</button>{/if}
+  {#if !android && view3d.on}<button class="viz" title="Ouvrir la vue 3D dans une fenêtre à part (2e écran)" onclick={openViz}>⧉ 3D</button>{/if}
+
 </header>
-{#if phonePanel}<PhonePanel onclose={() => (phonePanel = false)} />{/if}
+
 {#if outputPanel}<OutputPanel onclose={() => (outputPanel = false)} />{/if}
 
 {#if tab === 'projet'}
@@ -363,7 +364,7 @@
     width: 3ch;
     text-align: right;
   }
-  .phone {
+  .viz {
     padding: 6px 9px;
   }
   .phonebar {

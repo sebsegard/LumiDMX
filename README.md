@@ -105,7 +105,7 @@ version : [CHANGELOG.md](CHANGELOG.md).
 ### Télécommande tablette et téléphone (`/?remote`)
 - Interface tactile : Live (pads : toucher = GO, glisser = niveau), Programmer, effets, masters,
   boutons rapides, blackout, vue 3D.
-- **Installable comme application** sur Android (HTTPS local) : bouton 📱 du bandeau → QR codes.
+- **Installable comme application** sur Android (HTTPS local) : onglet Projet → Télécommande → QR codes.
 
 ### Visualiseur 3D (onglet 3D, fenêtre `/?viz`)
 - Rendu en direct d'après la trame DMX : photométrie (lumens, candelas, éclairement en 1/d²),

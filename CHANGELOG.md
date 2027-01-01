@@ -6,6 +6,9 @@ la synthèse des fonctions ; ce fichier détaille ce qui change d'une version à
 ## Prochaine version
 
 - **Vue 3D** : dans le plateau par défaut, l'escalier monte maintenant vers la scène (il était à l'envers).
+- **Onglet Projet** : il réunit les réglages des boutons Strobe / Magic / Blinder et la télécommande (QR codes), qui
+  quittent l'en-tête, et une option pour masquer la vue 3D sur un poste.
+- **Vue 3D** : clavier, batterie et micros du plateau par défaut sont tournés vers les musiciens.
 - **Fenêtre 3D** : bouton « ⧉ 3D » dans l'en-tête, pour l'ouvrir depuis n'importe quel onglet.
 - **Vue 3D** : les blinders ont un boîtier rectangulaire et une optique par COB (« 2 Eyes »…), chacune avec sa
   propre intensité ; leur faisceau est plus large (60°). Un projecteur orienté vers une cible reste d'aplomb.

@@ -152,7 +152,9 @@
     const onStage = ['drums', 'amp', 'bassamp', 'keyboard', 'mic', 'guitar', 'monitor', 'person', 'choir', 'violin', 'cello', 'flute', 'clarinet', 'trumpet', 'mallets', 'bassdrum', 'timpani'].includes(c.kind) || ['Instruments', 'Public et musiciens', 'Son'].includes(addShape?.group ?? '');
     const y = onStage ? stageTop() : c.kind === 'truss' ? 4.5 : 0;
     const z = onStage ? stageZ() : 0;
-    stage.objects.push({ id, kind: c.kind, name: c.label, pos: [0, y, z], rot: [0, 0, 0], size: [...c.size] as Vec3 });
+    // Micro et retour : tournés vers le musicien, qui fait face au public (+z).
+    const ry = ['mic', 'monitor'].includes(c.kind) ? 180 : 0;
+    stage.objects.push({ id, kind: c.kind, name: c.label, pos: [0, y, z], rot: [0, ry, 0], size: [...c.size] as Vec3 });
     changed();
     setTimeout(() => select({ type: 'object', id }));
   }
