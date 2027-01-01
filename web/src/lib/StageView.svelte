@@ -224,7 +224,7 @@
   }
 
   const kindLabel = (k: string) => catalogItem(k)?.label ?? k;
-  const typeLabel: Record<string, string> = { spot: 'lyre spot', wash: 'lyre wash', par: 'PAR', dimmer: 'trad.', bar: 'barre' };
+  const typeLabel: Record<string, string> = { spot: 'lyre spot', wash: 'lyre wash', par: 'PAR', dimmer: 'trad.', bar: 'barre', blinder: 'blinder' };
   const fxInfo = (id: number) => {
     const f = patchById.get(id);
     return f ? fixtureInfo(f) : null;

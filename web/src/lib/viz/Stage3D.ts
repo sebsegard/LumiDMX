@@ -573,6 +573,33 @@ export class Stage3D {
       lensY = 0.041;
       lensR = 0.028;
       cells = Array.from({ length: info.cells }, (_, i) => (i - (info.cells - 1) / 2) * (L / info.cells));
+    } else if (info.type === 'blinder') {
+      // Blinder : boîtier rectangulaire dans une lyre en U, une grande optique ronde par COB.
+      const L = info.length;
+      const W = 0.22;
+      for (const s of [-1, 1]) {
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.19, 0.04), body);
+        arm.position.set(s * (L / 2 + 0.016), 0.095, 0);
+        root.add(arm);
+      }
+      const plate = new THREE.Mesh(new THREE.BoxGeometry(L + 0.044, 0.012, 0.04), body);
+      plate.position.y = 0.006;
+      root.add(plate);
+      yoke.position.y = 0.17;
+      root.add(yoke);
+      yoke.add(head);
+      head.add(new THREE.Mesh(new THREE.BoxGeometry(L, 0.16, W), body));
+      cells = Array.from({ length: info.cells }, (_, i) => (i - (info.cells - 1) / 2) * 0.2);
+      // Collerette claire autour de chaque optique : les deux yeux se voient aussi éteints.
+      const rim = mat('#8a8a92', 0.35, 0.8);
+      for (const x of cells) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.088, 0.006, 8, 32), rim);
+        ring.rotation.x = Math.PI / 2;
+        ring.position.set(x, 0.081, 0);
+        head.add(ring);
+      }
+      lensY = 0.083;
+      lensR = 0.082;
     } else if (info.moving) {
       const base = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.12, 0.28), body);
       base.position.y = 0.06;
@@ -648,7 +675,7 @@ export class Stage3D {
     this.fixturesGroup.add(root);
     return {
       id: info.id, sig, info, root, yoke, head, light, beam: beams[0].mesh, beamMat: beams[0].mat, beams, lenses, lensMats, place, pan: 0, tilt: 0,
-      cellX: info.type === 'bar' ? cells : undefined,
+      cellX: cells.length > 1 ? cells : undefined,
     };
   }
 
@@ -1105,12 +1132,16 @@ export class Stage3D {
     this.onTransform?.(this.selected, [r2(node.position.x), r2(node.position.y), r2(node.position.z)], rot);
   }
 
-  /** Orientation (degrés, ordre YXZ) qui dirige le faisceau (axe +y local) de `from` vers `to`. */
+  /**
+   * Orientation (degrés, ordre YXZ) qui dirige le faisceau (axe +y local) de `from` vers `to`, en
+   * gardant le projecteur d'aplomb : sa largeur (x local) reste horizontale, tournée vers la droite.
+   */
   static aim(from: Vec3, to: Vec3): Vec3 {
-    const dir = new THREE.Vector3(to[0] - from[0], to[1] - from[1], to[2] - from[2]).normalize();
-    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
-    const e = new THREE.Euler().setFromQuaternion(q, 'YXZ');
-    return [Math.round(deg(e.x) * 10) / 10, Math.round(deg(e.y) * 10) / 10, Math.round(deg(e.z) * 10) / 10];
+    const d = new THREE.Vector3(to[0] - from[0], to[1] - from[1], to[2] - from[2]).normalize();
+    const r1 = (x: number) => Math.round(deg(x) * 10) / 10 + 0;
+    const s = d.z < 0 ? -1 : 1;
+    const flat = Math.hypot(d.x, d.z) < 1e-4;
+    return [r1(s * Math.acos(Math.max(-1, Math.min(1, d.y)))), flat ? 0 : r1(Math.atan2(s * d.x, s * d.z)), 0];
   }
 
   /** Mesure : temps moyen (ms) de calcul d'une image, en forçant la fin du rendu à chaque image. */

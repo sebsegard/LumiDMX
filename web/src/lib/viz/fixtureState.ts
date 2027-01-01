@@ -4,13 +4,13 @@
 // Deux temps :
 //  - fixtureInfo (au changement de patch) : analyse une fois les canaux de la fixture — adresse absolue
 //    de chaque attribut, canal fin 16 bits éventuel, plages — et en déduit un type visuel
-//    (spot, wash, par, dimmer, barre) avec un angle et un flux par défaut.
+//    (spot, wash, par, dimmer, barre, blinder) avec un angle et un flux par défaut.
 //  - visualState (à chaque image) : lit les octets DMX à ces adresses et calcule l'état à rendre.
 //    Les effets internes du projecteur (strobe, roues qui tournent, secousse de gobo) sont simulés
 //    ici à partir du temps `t`, car la trame DMX ne contient qu'une consigne (« strobe 10 Hz »).
 import { startOf, type Attr, type Capability, type FixtureView } from '../dmx.svelte';
 
-export type FixtureType = 'spot' | 'wash' | 'par' | 'dimmer' | 'bar';
+export type FixtureType = 'spot' | 'wash' | 'par' | 'dimmer' | 'bar' | 'blinder';
 
 /** Canal reconnu : adresse absolue dans la trame (tous univers à la suite), canal fin (16 bits) et plages. */
 interface Ch {
@@ -45,7 +45,7 @@ export interface FixtureInfo {
   /** Angle de faisceau (°) et flux (lm) par défaut selon le type. */
   defBeam: number;
   defLumens: number;
-  /** Barre à faisceaux : nombre de cellules et longueur (m). */
+  /** Barre ou blinder : nombre de cellules (optiques) et longueur (m). */
   cells: number;
   length: number;
   /** Têtes pilotées séparément (mode pixels) : couleurs et dimmers propres à chaque cellule. */
@@ -68,6 +68,25 @@ const MIX: Partial<Record<Attr, [number, number, number]>> = {
   uv: [0.25, 0, 0.6],
   indigo: [0.3, 0, 1],
 };
+
+/** Blancs d'un blinder : aucune autre couleur. */
+const WHITES: Attr[] = ['white', 'warmWhite', 'coldWhite', 'amber'];
+
+/**
+ * Optiques d'un blinder sans têtes déclarées, d'après ses canaux : « froid 1, froid 2, chaud 1,
+ * chaud 2 » = 2 optiques, chacune avec un froid et un chaud. Un canal seul de son genre est commun.
+ * Sinon le nom donne leur nombre (« 2 Eyes », « 4 lampes »), toutes pilotées ensemble (`eyes` seul).
+ */
+function blinderEyes(f: FixtureView, mix: { attr: Attr; addr: number }[]) {
+  if (!mix.length || mix.some((m) => !WHITES.includes(m.attr))) return { eyes: 0, heads: [] };
+  const by = WHITES.map((a) => mix.filter((m) => m.attr === a)).filter((l) => l.length);
+  const n = Math.max(...by.map((l) => l.length));
+  if (n > 1 && n <= 12 && by.every((l) => l.length === n || l.length === 1)) {
+    return { eyes: n, heads: Array.from({ length: n }, (_, i) => ({ mix: by.map((l) => l[i] ?? l[0]), dimmers: [] as Ch[] })) };
+  }
+  const named = /(\d+)\s*-?\s*(?:eyes?|yeux|lamps?|lampes?)\b/i.exec(`${f.model} ${f.name}`)?.[1];
+  return { eyes: Math.min(12, +(named ?? 0)), heads: [] };
+}
 
 /** Analyse les canaux d'une fixture du patch (adresses absolues, type visuel, têtes). */
 export function fixtureInfo(f: FixtureView): FixtureInfo {
@@ -95,21 +114,24 @@ export function fixtureInfo(f: FixtureView): FixtureInfo {
   else if (moving) type = gobos.length ? 'spot' : 'wash';
   else if (mix.length || cmy || one('colorWheel')) type = 'par';
   else type = kind.includes('dimmer') || chans.length <= 2 ? 'dimmer' : 'par';
+  const inHeads = (f.heads ?? []).length;
+  const blinder = type === 'par' && !inHeads ? blinderEyes(f, mix) : { eyes: 0, heads: [] };
+  if (blinder.eyes > 1) type = 'blinder';
   // Angle (°) et flux (lm) typiques par type, modifiables projecteur par projecteur dans le plateau.
-  const defs: Record<FixtureType, [number, number]> = { spot: [16, 3500], wash: [25, 2500], par: [25, 1200], dimmer: [36, 2200], bar: [5, 3000] };
+  const defs: Record<FixtureType, [number, number]> = { spot: [16, 3500], wash: [25, 2500], par: [25, 1200], dimmer: [36, 2200], bar: [5, 3000], blinder: [60, 10000] };
   // Têtes (mode pixels) : chaque tête garde ses propres canaux de couleur et de dimmer.
   const inHead = new Set((f.heads ?? []).flat());
-  const heads = (f.heads ?? []).length > 1
+  const heads = inHeads > 1
     ? f.heads!.map((h) => ({
         mix: h.filter((p) => chans[p] && !chans[p].fine && MIX[chans[p].attr]).map((p) => ({ attr: chans[p].attr, addr: chans[p].addr })),
         dimmers: h.filter((p) => chans[p]?.attr === 'dimmer' && !chans[p].fine).map((p) => ({ addr: chans[p].addr, fine: null, caps: chans[p].caps })),
       }))
-    : [];
+    : blinder.heads;
   // Nombre de cellules d'une barre : ses têtes si elle en a, sinon déduit du nom (« 8x… »), 8 par
   // défaut. Barre fixe d'une seule couleur : 3 cônes suffisent à dessiner la nappe de lumière.
   const cells = type === 'bar'
     ? heads.length || (fixedBar ? 3 : 0) || Math.min(24, Math.max(2, +(/(\d+)\s*[x×]/i.exec(`${f.model} ${f.name}`)?.[1] ?? 8)))
-    : 1;
+    : blinder.eyes || 1;
   return {
     id: f.id,
     name: f.name,
@@ -121,7 +143,7 @@ export function fixtureInfo(f: FixtureView): FixtureInfo {
     tilt,
     // Dimmers et couleurs « généraux » : hors des têtes.
     dimmers: coarse('dimmer').filter((d) => !inHead.has(d.addr - startOf(f))),
-    mix: heads.length ? mix.filter((m) => !inHead.has(m.addr - startOf(f))) : mix,
+    mix: blinder.heads.length ? [] : heads.length ? mix.filter((m) => !inHead.has(m.addr - startOf(f))) : mix,
     heads,
     panRange: f.panRange,
     tiltRange: f.tiltRange,
@@ -138,7 +160,8 @@ export function fixtureInfo(f: FixtureView): FixtureInfo {
     defLumens: fixedBar ? 1500 : defs[type][1],
     cells,
     // Barre fixe : 1 m (longueur courante). À faisceaux : ≈ 10 cm par cellule.
-    length: fixedBar ? 1 : Math.max(0.4, cells * 0.0985),
+    // Blinder : ≈ 20 cm par optique.
+    length: type === 'blinder' ? cells * 0.2 + 0.03 : fixedBar ? 1 : Math.max(0.4, cells * 0.0985),
   };
 }
 

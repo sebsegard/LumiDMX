@@ -70,7 +70,8 @@ fn m(v: [f32; 3]) -> [f64; 3] {
     v.map(|x| (x as f64 * 100.0).round() / 100.0)
 }
 
-/// Orientation (degrés, ordre YXZ) qui dirige le faisceau (axe +y local) de `from` vers `to` :
+/// Orientation (degrés, ordre YXZ) qui dirige le faisceau (axe +y local) de `from` vers `to`, en
+/// gardant le projecteur d'aplomb (sa largeur, x local, reste horizontale et tournée vers la droite) :
 /// même calcul que `Stage3D.aim` de l'interface.
 pub fn aim(from: [f32; 3], to: [f32; 3]) -> [f32; 3] {
     let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]].map(|x| x as f64);
@@ -79,20 +80,10 @@ pub fn aim(from: [f32; 3], to: [f32; 3]) -> [f32; 3] {
         return [0.0; 3];
     }
     let [dx, dy, dz] = d.map(|x| x / n);
-    if dy < -0.999_999 {
-        return [180.0, 0.0, 0.0]; // droit vers le bas : tête en bas
-    }
-    // Quaternion le plus court de +y vers la direction : (dz, 0, −dx, 1 + dy), normalisé.
-    let l = (dz * dz + dx * dx + (1.0 + dy) * (1.0 + dy)).sqrt();
-    let (x, z, w) = (dz / l, -dx / l, (1.0 + dy) / l);
-    let m23 = -2.0 * w * x;
-    let ex = -m23.clamp(-1.0, 1.0).asin();
-    let (ey, ez) = if m23.abs() < 0.999_999_9 {
-        ((2.0 * x * z).atan2(1.0 - 2.0 * x * x), (2.0 * w * z).atan2(1.0 - 2.0 * (x * x + z * z)))
-    } else {
-        ((-2.0 * x * z).atan2(1.0 - 2.0 * z * z), 0.0)
-    };
-    [ex, ey, ez].map(|a| ((a.to_degrees() * 10.0).round() / 10.0) as f32)
+    let s = if dz < 0.0 { -1.0 } else { 1.0 };
+    let pitch = s * dy.clamp(-1.0, 1.0).acos();
+    let yaw = if dx.hypot(dz) < 1e-4 { 0.0 } else { (s * dx).atan2(s * dz) };
+    [pitch, yaw, 0.0].map(|a| ((a.to_degrees() * 10.0).round() / 10.0) as f32)
 }
 
 /// Élément de décor par id ou par nom (qui doit alors être unique).
@@ -502,6 +493,9 @@ mod tests {
             for i in 0..3 {
                 assert!((b[i] - d[i] / n).abs() < 0.01, "{from:?} → {to:?} : {b:?}");
             }
+            // D'aplomb : pas de roulis, et la droite du projecteur ne passe jamais à gauche.
+            let [_, yaw, roll] = aim(from, to);
+            assert!(roll == 0.0 && yaw.abs() <= 90.0, "{from:?} → {to:?} : lacet {yaw}, roulis {roll}");
         }
     }
 
