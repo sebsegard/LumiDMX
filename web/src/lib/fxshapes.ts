@@ -49,6 +49,7 @@ export const SHAPES:Record<FxCategory, { shape: FxShape; label: string }[]> = {
     { shape: 'palette', label: 'Palette' },
     { shape: 'paletteFade', label: 'Palette fondue' },
     { shape: 'randomColor', label: 'Couleurs aléatoires' },
+    { shape: 'alternateColors', label: '1/2' },
   ],
 };
 
@@ -129,11 +130,16 @@ const DEFAULT_PALETTE: [number, number, number][] = [
   [255, 0, 0], [255, 220, 0], [0, 255, 0], [0, 255, 255], [0, 0, 255], [255, 0, 255],
 ];
 
+/** Formes qui n'utilisent que les 2 premières couleurs. */
+export const usesTwoColors = (shape: FxShape) => shape === 'twoColors' || shape === 'alternateColors';
+
 /** Dégradé CSS d'aperçu d'un effet couleur (avec ses couleurs si on les connaît). */
 export function colorPreview(shape: FxShape, colors?: [number, number, number][]): string {
   if (shape === 'rainbow') return 'linear-gradient(90deg, red, yellow, lime, cyan, blue, magenta, red)';
-  const list = (colors?.length ? colors : shape === 'twoColors' ? [[255, 0, 0], [0, 0, 255]] : DEFAULT_PALETTE) as [number, number, number][];
-  const used = shape === 'twoColors' ? list.slice(0, 2) : list;
+  const list = (colors?.length ? colors : usesTwoColors(shape) ? [[255, 0, 0], [0, 0, 255]] : DEFAULT_PALETTE) as [number, number, number][];
+  const two = list.slice(0, 2);
+  // 1/2 : quatre bandes (un appareil sur deux), pour le distinguer de « 2 couleurs ».
+  const used = shape === 'alternateColors' ? [...two, ...two] : shape === 'twoColors' ? two : list;
   const css = used.map(rgbCss);
   if (css.length === 1) return css[0];
   if (shape === 'paletteFade') return `linear-gradient(90deg, ${css.join(', ')})`;

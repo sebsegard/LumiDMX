@@ -3,6 +3,14 @@
 Les nouveautés de LumiDMX, de la plus récente à la plus ancienne. Le [README](README.md) donne
 la synthèse des fonctions ; ce fichier détaille ce qui change d'une version à l'autre.
 
+## À venir
+
+- **Effets couleur** : nouvelle forme « 1/2 », comme en Beam. Un appareil sur deux prend la première couleur, les
+  autres la seconde, puis ils échangent.
+- **Ajouter un effet à la scène en cours** (onglet FX) : quand une scène est allumée, chaque effet live a un bouton
+  « ＋ Ajouter à « … » » qui le transfère dans la scène avec ses réglages. « Enregistrer dans la scène » le garde,
+  « Annuler » revient en arrière. Un effet de scène peut aussi être retiré (« ✕ Retirer »).
+
 ## 0.6.2 (1er janvier 2027)
 
 - **Onglet Projet** : il réunit les réglages des boutons Strobe / Magic / Blinder et la télécommande (QR codes), qui

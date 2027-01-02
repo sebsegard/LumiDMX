@@ -57,7 +57,8 @@
   let sceneFx = $derived(
     dmx.sceneFx
       .map((v) => ({ ...v, items: v.effects.map((spec, index) => ({ spec, index })).filter((x) => !cat || categoryOf(x.spec.shape) === cat) }))
-      .filter((v) => v.items.length),
+      // Une scène sans effet n'apparaît que si on vient d'y toucher (pour pouvoir annuler).
+      .filter((v) => v.items.length || v.adjusted),
   );
 </script>
 
@@ -191,7 +192,7 @@
     <p class="hint">
       Touchez une forme pour la lancer sur la sélection : {compatible} fixture{compatible > 1 ? 's' : ''} compatible{compatible > 1 ? 's' : ''}
       sur {dmx.selection.length} (il faut {NEEDS[cat]}). L'effet est créé <strong>éteint</strong> : réglez-le, puis
-      appuyez sur ON. Même sélection qu'un effet existant : sa forme change sur place. Les groupes s'ajoutent à la sélection.
+      appuyez sur ON. Une scène est allumée : « Ajouter à… » y transfère l'effet. Même sélection qu'un effet existant : sa forme change sur place. Les groupes s'ajoutent à la sélection.
     </p>
 
     <section class="slots">

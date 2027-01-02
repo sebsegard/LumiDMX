@@ -215,10 +215,11 @@ sens, niveau, couleurs, ordre.
   playbacks (événement `SceneFx`, calculé par `scene_fx_views`). `SceneFxAdjust` modifie une copie
   (`State.scene_fx`, par scène) que le rendu utilise à la place de `scene.effects`
   (`scene_effects`) ; elle est oubliée quand la scène s'éteint (`publish_levels`), ou écrite dans
-  la scène par `SceneFxSave` (`SceneFxReset` l'abandonne). Une copie qui ne correspond plus aux
+  la scène par `SceneFxSave` (`SceneFxReset` l'abandonne). `SceneFxAdd` y transfère un effet live (il prend ses fixtures aux
+  effets de même catégorie), `SceneFxRemove` en retire un. Une copie qui ne correspond plus aux
   effets de la scène (réenregistrée entre-temps) est ignorée (`scene_override`).
-- **« 1/2 »** (`Alternate`) : le rang de chaque élément dans l'ordre de l'effet (rang dense, calculé
-  dans `apply_effect`) décide de la moitié du cycle où il est allumé (pairs, puis impairs).
+- **« 1/2 »** (`Alternate`, et `AlternateColors` en couleur) : le rang de chaque élément dans l'ordre de l'effet (rang dense, calculé
+  dans `apply_effect`) décide de la moitié du cycle où il est allumé, ou sa couleur (pairs, puis impairs).
 
 ---
 

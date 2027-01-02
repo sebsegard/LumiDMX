@@ -447,7 +447,7 @@ fn fx_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "shape": { "type": "string", "description": "Mouvement : circle, eight, panSweep, tiltSweep, wave, square. Intensité : pulse, chase (attaque sur le temps), ramp, onOff, randomFlash, strobe, alternate (« 1/2 » : appareils 1, 3… puis 2, 4…). Couleur : rainbow, twoColors, palette, paletteFade, randomColor." },
+            "shape": { "type": "string", "description": "Mouvement : circle, eight, panSweep, tiltSweep, wave, square. Intensité : pulse, chase (attaque sur le temps), ramp, onOff, randomFlash, strobe, alternate (« 1/2 » : appareils 1, 3… puis 2, 4…). Couleur : rainbow, twoColors, palette, paletteFade, randomColor, alternateColors (« 1/2 » en couleur : appareils 1, 3… dans la 1re couleur, 2, 4… dans la 2de, puis l'inverse)." },
             "target": { "type": ["string", "integer", "array"] },
             "beats": { "type": "number", "description": "Durée d'un cycle en temps (0,125 à 64)." },
             "size": { "type": "number", "description": "Mouvement : amplitude (1 = course complète) ; intensité : profondeur." },

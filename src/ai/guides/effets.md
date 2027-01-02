@@ -10,7 +10,7 @@ niveau.
 |---|---|---|---|
 | Mouvement | `circle`, `eight`, `panSweep`, `tiltSweep`, `wave`, `square` | pan / tilt | têtes mobiles, barres motorisées |
 | Intensité | `pulse`, `chase`, `ramp`, `onOff`, `randomFlash`, `strobe`, `alternate` | intensité | toutes celles qui émettent |
-| Couleur | `rainbow`, `twoColors`, `palette`, `paletteFade`, `randomColor` | couleur | mélange RGB ou CMY seulement (pas les roues) |
+| Couleur | `rainbow`, `twoColors`, `palette`, `paletteFade`, `randomColor`, `alternateColors` | couleur | mélange RGB ou CMY seulement (pas les roues) |
 
 - **4 effets au plus par catégorie** dans une scène.
 - Deux effets de **même catégorie sur les mêmes fixtures** se gênent : un seul joue. Répartir par
@@ -51,6 +51,9 @@ niveau.
   cellules alternent. Laisser `spread` à 0.
 - `strobe` : flash bref (20 % du cycle). Pour un vrai strobe rapide, préférer le bouton rapide
   Strobe en clip (`quick: "strobe"`), réglé par l'utilisateur.
+
+`alternateColors` est le « 1/2 » en **couleur** : appareils 1, 3, 5… dans la première couleur et 2, 4, 6…
+dans la seconde, puis l'inverse à mi-cycle. Mêmes conseils : `beats` 2, `spread` 0, deux `colors`.
 
 ## Valeurs de départ
 

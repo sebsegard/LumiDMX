@@ -65,6 +65,9 @@ pub enum FxShape {
     Palette,
     PaletteFade,
     RandomColor,
+    /// « 1/2 » en couleur : appareils 1, 3, 5… dans la 1re couleur et 2, 4, 6… dans la 2de, puis
+    /// l'inverse sur la seconde moitié du cycle.
+    AlternateColors,
 }
 
 impl FxShape {
@@ -73,8 +76,18 @@ impl FxShape {
         match self {
             Circle | Eight | PanSweep | TiltSweep | Wave | Square => FxCategory::Move,
             Pulse | Chase | Ramp | OnOff | RandomFlash | Strobe | Alternate => FxCategory::Beam,
-            Rainbow | TwoColors | Palette | PaletteFade | RandomColor => FxCategory::Color,
+            Rainbow | TwoColors | Palette | PaletteFade | RandomColor | AlternateColors => FxCategory::Color,
         }
+    }
+
+    /// Formes « 1/2 » : elles dépendent de la parité du rang de l'élément dans l'ordre de l'effet.
+    pub fn by_halves(self) -> bool {
+        matches!(self, FxShape::Alternate | FxShape::AlternateColors)
+    }
+
+    /// Formes qui demandent deux couleurs.
+    fn needs_two_colors(self) -> bool {
+        matches!(self, FxShape::TwoColors | FxShape::AlternateColors)
     }
 
     /// Réglages de départ d'une forme (cycle en temps, amplitude, décalage entre fixtures).
@@ -95,6 +108,7 @@ impl FxShape {
             Palette => (4.0, 1.0, 0.0),
             PaletteFade => (8.0, 1.0, 0.0),
             RandomColor => (2.0, 1.0, 0.0),
+            AlternateColors => (2.0, 1.0, 0.0),
         };
         FxParams { beats, size, spread, reverse: false, level: 1.0, colors: default_colors(self), fine: true, order: FxOrder::List }
     }
@@ -117,10 +131,10 @@ pub enum FxOrder {
     Group,
 }
 
-/// Couleurs de départ : rouge / bleu pour TwoColors, une palette arc-en-ciel sinon.
+/// Couleurs de départ : rouge / bleu pour les formes à deux couleurs, une palette arc-en-ciel sinon.
 fn default_colors(shape: FxShape) -> Vec<[u8; 3]> {
     match shape {
-        FxShape::TwoColors => vec![[255, 0, 0], [0, 0, 255]],
+        s if s.needs_two_colors() => vec![[255, 0, 0], [0, 0, 255]],
         _ => vec![[255, 0, 0], [255, 220, 0], [0, 255, 0], [0, 255, 255], [0, 0, 255], [255, 0, 255]],
     }
 }
@@ -291,7 +305,7 @@ impl FxEngine {
         });
         let id = match same {
             Some(e) => {
-                if shape == FxShape::TwoColors && e.params.colors.len() < 2 {
+                if shape.needs_two_colors() && e.params.colors.len() < 2 {
                     e.params.colors = default_colors(shape);
                 }
                 e.shape = shape;
@@ -362,7 +376,7 @@ impl FxEngine {
             if s.category() != e.category {
                 return Err("forme d'une autre catégorie".into());
             }
-            if s == FxShape::TwoColors && e.params.colors.len() < 2 && p.colors.is_none() {
+            if s.needs_two_colors() && e.params.colors.len() < 2 && p.colors.is_none() {
                 e.params.colors = default_colors(s);
             }
             e.shape = s;
@@ -561,6 +575,8 @@ pub fn color_at(shape: FxShape, p: f32, i: usize, cycle: i64, colors: &[[u8; 3]]
         FxShape::TwoColors => {
             if p < 0.5 { c(0) } else { c(1) }
         }
+        // `i` = rang de l'élément dans l'ordre de l'effet, comme pour `Alternate`.
+        FxShape::AlternateColors => c(usize::from((i % 2 == 0) != (p < 0.5))),
         // Palette : le cycle est découpé en n tranches, une couleur franche par tranche.
         FxShape::Palette => c((p * n as f32) as usize),
         FxShape::PaletteFade => {
@@ -590,6 +606,11 @@ mod tests {
         let alt = |p, i| beam_w(FxShape::Alternate, p, i, 0);
         assert_eq!((alt(0.1, 0), alt(0.1, 1), alt(0.1, 2), alt(0.1, 3)), (1.0, 0.0, 1.0, 0.0));
         assert_eq!((alt(0.7, 0), alt(0.7, 1), alt(0.7, 2), alt(0.7, 3)), (0.0, 1.0, 0.0, 1.0));
+        // « 1/2 » couleur : les deux couleurs en même temps, échangées à mi-cycle.
+        let (r, b) = ([255, 0, 0], [0, 0, 255]);
+        let alt = |p, i| color_at(FxShape::AlternateColors, p, i, 0, &[r, b]);
+        assert_eq!((alt(0.1, 0), alt(0.1, 1), alt(0.1, 2)), (r, b, r));
+        assert_eq!((alt(0.7, 0), alt(0.7, 1), alt(0.7, 2)), (b, r, b));
         assert_eq!(color_at(FxShape::Rainbow, 0.0, 0, 0, &[]), [255, 0, 0]);
         let fade = color_at(FxShape::PaletteFade, 0.25, 0, 0, &[[0, 0, 0], [255, 255, 255]]);
         assert_eq!(fade, [128, 128, 128]);

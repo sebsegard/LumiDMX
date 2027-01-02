@@ -2,7 +2,7 @@
   // Effet d'une scène allumée par un playback, réglable pendant qu'elle joue (FxView).
   // Les réglages sont temporaires : le moteur les oublie quand la scène s'éteint, sauf
   // « Enregistrer dans la scène » (commande sceneFxSave, dans FxView).
-  // Commande : `sceneFxAdjust` (patch partiel ; via live() pour les curseurs).
+  // Commandes : `sceneFxAdjust` (patch partiel ; via live() pour les curseurs), `sceneFxRemove`.
   import { dmx, cmd, live, type FxSpec } from './dmx.svelte';
   import { SHAPES, BEATS, beatLabel, previewPath, colorPreview, CAT_COLOR, categoryOf } from './fxshapes';
 
@@ -66,7 +66,10 @@
     <span class="lbl">Décalage <em>{Math.round(spec.params.spread * 100)} %</em></span>
     <input type="range" min="0" max="100" value={spec.params.spread * 100} oninput={(e) => slide({ spread: +e.currentTarget.value / 100 })} />
   </label>
-  <button class={['rev', { sel: spec.params.reverse }]} onclick={() => set({ reverse: !spec.params.reverse })}>⇄ Sens inverse</button>
+  <div class="foot">
+    <button class={['rev', { sel: spec.params.reverse }]} onclick={() => set({ reverse: !spec.params.reverse })}>⇄ Sens inverse</button>
+    <button class="rev" title="Retirer cet effet de la scène (« Annuler » le remet)" onclick={() => cmd({ t: 'sceneFxRemove', scene, index })}>✕ Retirer</button>
+  </div>
 </div>
 
 <style>
@@ -175,6 +178,10 @@
   .rev {
     font-size: 12px;
     padding: 4px 10px;
-    align-self: flex-start;
+  }
+  .foot {
+    display: flex;
+    justify-content: space-between;
+    gap: 6px;
   }
 </style>

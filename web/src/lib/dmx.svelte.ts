@@ -78,7 +78,7 @@ export type FxCategory = 'move' | 'beam' | 'color';
 export type FxShape =
   | 'circle' | 'eight' | 'panSweep' | 'tiltSweep' | 'wave' | 'square'
   | 'pulse' | 'chase' | 'ramp' | 'onOff' | 'randomFlash' | 'strobe' | 'alternate'
-  | 'rainbow' | 'twoColors' | 'palette' | 'paletteFade' | 'randomColor';
+  | 'rainbow' | 'twoColors' | 'palette' | 'paletteFade' | 'randomColor' | 'alternateColors';
 export type FxOrder = 'list' | 'number' | 'group';
 /** Réglages d'un effet : période en temps, amplitude, décalage entre fixtures (spread), sens, niveau, couleurs, ordre. */
 export interface FxParams { beats: number; size: number; spread: number; reverse: boolean; level: number; colors: [number, number, number][]; fine: boolean; order?: FxOrder }

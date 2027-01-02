@@ -746,12 +746,13 @@ pub fn parse_shape(s: &str) -> Result<FxShape, String> {
         "1/2" | "alterne" | "alternance" | "pairimpair" => "alternate",
         "arcenciel" => "rainbow",
         "twocolors" | "deuxcouleurs" => "twoColors",
+        "alternatecolors" | "1/2couleur" | "1/2couleurs" | "alternancecouleurs" => "alternateColors",
         "palettefade" | "palettefondu" => "paletteFade",
         "randomcolor" | "couleuraleatoire" => "randomColor",
         other => other,
     };
     serde_json::from_value(json!(canon)).map_err(|_| {
-        format!("forme « {s} » inconnue ; formes : circle, eight, panSweep, tiltSweep, wave, square (mouvement) ; pulse, chase, ramp, onOff, randomFlash, strobe, alternate (intensité) ; rainbow, twoColors, palette, paletteFade, randomColor (couleur)")
+        format!("forme « {s} » inconnue ; formes : circle, eight, panSweep, tiltSweep, wave, square (mouvement) ; pulse, chase, ramp, onOff, randomFlash, strobe, alternate (intensité) ; rainbow, twoColors, palette, paletteFade, randomColor, alternateColors (couleur)")
     })
 }
 

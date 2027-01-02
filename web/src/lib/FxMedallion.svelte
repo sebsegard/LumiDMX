@@ -2,9 +2,10 @@
   // Médaillon d'un emplacement d'effet : ON/OFF, aperçu, fixtures, réglages (complet) ou niveau (compact).
   // Utilisé par FxView : version complète (page d'une catégorie) et compacte (vue d'ensemble).
   // Commandes : `fxToggle` (ON/OFF), `fxUpdate` (patch partiel des paramètres ; via live()
-  // pour les curseurs), `fxStop` (suppression). L'effet affiché vient de dmx.fx.
+  // pour les curseurs), `fxStop` (suppression),
+  // `sceneFxAdd` (transfert dans une scène allumée). L'effet affiché vient de dmx.fx.
   import { dmx, cmd, live, type Effect, type FxCategory } from './dmx.svelte';
-  import { SHAPE_LABEL, BEATS, beatLabel, COLOR_CHOICES, previewPath, colorPreview, rgbCss, CAT_COLOR } from './fxshapes';
+  import { SHAPE_LABEL, BEATS, beatLabel, COLOR_CHOICES, previewPath, colorPreview, usesTwoColors, rgbCss, CAT_COLOR } from './fxshapes';
 
   interface Props {
     category: FxCategory;
@@ -38,6 +39,9 @@
     const has = colorIndex(e, c) >= 0;
     const colors = has ? e.params.colors.filter((x) => x.join() !== c.join()) : [...e.params.colors, c];
     if (colors.length) cmd({ t: 'fxUpdate', id: e.id, patch: { colors } }); // au moins une couleur doit rester
+  }
+  function addTo(e: Effect, scene: number) {
+    cmd({ t: 'sceneFxAdd', scene, id: e.id });
   }
   function remove(e: Effect) {
     if (confirm(`Supprimer l'effet ${SHAPE_LABEL[e.shape]} (FX ${slot + 1}) ?`)) cmd({ t: 'fxStop', id: e.id });
@@ -78,6 +82,24 @@
       </button>
     </div>
     <div class="fixtures" title={e.fixtures.map((id) => names.get(id)).join(', ')}>{fixtureList(e)}</div>
+    {#if dmx.sceneFx.length === 1}
+      <button class="toscene" title="L'effet passe dans la scène « {dmx.sceneFx[0].name} » avec ses réglages. Il y reste si vous l'enregistrez ensuite dans la scène." onclick={() => addTo(e, dmx.sceneFx[0].scene)}>
+        ＋ Ajouter à « {dmx.sceneFx[0].name} »
+      </button>
+    {:else if dmx.sceneFx.length > 1}
+      <select
+        class="toscene"
+        title="L'effet passe dans la scène choisie avec ses réglages"
+        value=""
+        onchange={(ev) => {
+          addTo(e, +ev.currentTarget.value);
+          ev.currentTarget.value = '';
+        }}
+      >
+        <option value="" disabled>＋ Ajouter à la scène…</option>
+        {#each dmx.sceneFx as v (v.scene)}<option value={v.scene}>{v.name}</option>{/each}
+      </select>
+    {/if}
 
     <label class="row">
       <span class="lbl">Niveau <em>{Math.round(e.params.level * 100)} %</em></span>
@@ -113,7 +135,7 @@
       </label>
       {#if category === 'color' && e.shape !== 'rainbow'}
         <div class="row">
-          <span class="lbl">Couleurs ({e.params.colors.length}){e.shape === 'twoColors' ? ' — les 2 premières' : ''}</span>
+          <span class="lbl">Couleurs ({e.params.colors.length}){usesTwoColors(e.shape) ? ' — les 2 premières' : ''}</span>
           <div class="swatches">
             {#each COLOR_CHOICES as [n, c]}
               <button class={['sw', { sel: colorIndex(e, c) >= 0 }]} title={n} style:background={rgbCss(c)} onclick={() => toggleColor(e, c)}>
@@ -250,6 +272,19 @@
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+  }
+  .toscene {
+    width: 100%;
+    min-width: 0;
+    padding: 8px 10px;
+    font-size: 13px;
+    font-weight: 600;
+    border-color: var(--accent);
+    color: var(--accent);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    touch-action: manipulation;
   }
   .row {
     display: flex;
