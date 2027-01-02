@@ -11,6 +11,13 @@ la synthèse des fonctions ; ce fichier détaille ce qui change d'une version à
   « ＋ Ajouter à « … » » qui le transfère dans la scène avec ses réglages. « Enregistrer dans la scène » le garde,
   « Annuler » revient en arrière. Un effet de scène peut aussi être retiré (« ✕ Retirer »).
 - **Tempo** (en-tête) : sa valeur est un simple affichage, elle n'ouvre plus l'onglet FX.
+- **Chasers calés sur le tempo** : un pas dure ¼, ½, 1, 2, 4… temps, sur la même horloge que les effets (TAP, musique
+  ou timeline), avec un fondu en part du pas. La vitesse se change pendant que le chaser joue : onglet FX, ÷2 / ×2
+  dans le Live, télécommande. Les durées en millisecondes restent possibles, et les chasers existants les gardent.
+- **Machines à fumée et à brouillard** : reconnues dès qu'elles sont patchées, et hors de l'éclairage. Scènes, effets,
+  masters, Blackout et Reset ne les touchent pas. Bouton ☁ dans l'en-tête (et dans les Masters de la télécommande) :
+  marche / arrêt, en continu ou par cycle (un jet de 3 s toutes les 60 s…), jet manuel, débit, ventilation. Deux
+  actions MIDI / clavier. Elles sont toujours à l'arrêt au lancement de LumiDMX et à l'ouverture d'un projet.
 
 ## 0.6.2 (1er janvier 2027)
 

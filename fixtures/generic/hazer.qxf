@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE FixtureDefinition>
+<FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition">
+ <Creator>
+  <Name>LumiDMX</Name>
+  <Version>0.1</Version>
+  <Author>LumiDMX</Author>
+ </Creator>
+ <Manufacturer>Generic</Manufacturer>
+ <Model>Machine à brouillard</Model>
+ <Type>Hazer</Type>
+ <Channel Name="Débit">
+  <Group Byte="0">Effect</Group>
+  <Capability Min="0" Max="255">0-100%</Capability>
+ </Channel>
+ <Channel Name="Ventilation">
+  <Group Byte="0">Effect</Group>
+  <Capability Min="0" Max="255">0-100%</Capability>
+ </Channel>
+ <Mode Name="2 canaux">
+  <Channel Number="0">Débit</Channel>
+  <Channel Number="1">Ventilation</Channel>
+ </Mode>
+</FixtureDefinition>

@@ -190,7 +190,7 @@ impl Ai {
                 Event::Chasers { chasers } => {
                     v["chasers"] = json!(chasers
                         .iter()
-                        .map(|c| json!({ "id": c.id, "name": c.name, "folder": c.folder, "steps": c.steps, "hold_ms": c.hold_ms, "fade_ms": c.fade_ms }))
+                        .map(|c| json!({ "id": c.id, "name": c.name, "folder": c.folder, "steps": c.steps, "hold_ms": c.hold_ms, "fade_ms": c.fade_ms, "beats": c.beats }))
                         .collect::<Vec<_>>());
                 }
                 Event::CueLists { cuelists } => {

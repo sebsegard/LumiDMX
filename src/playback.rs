@@ -45,13 +45,16 @@ pub struct Runtime {
     prev: Option<usize>,
     /// Chaser : début du pas courant (fondu puis maintien à partir de là).
     pub step_start: Instant,
+    /// Chaser calé sur le tempo : (temps par pas, dernière case de la grille déjà jouée). La grille
+    /// est celle des effets (`beat / temps par pas`) : effets et chasers changent ensemble.
+    cell: Option<(f32, i64)>,
     /// Chaser PingPong : sens de parcours (+1 / −1).
     dir: i32,
 }
 
 impl Runtime {
     fn new(now: Instant) -> Self {
-        Self { level: 0.0, fade: None, flash_restore: None, order: 0, step: 0, prev: None, step_start: now, dir: 1 }
+        Self { level: 0.0, fade: None, flash_restore: None, order: 0, step: 0, prev: None, step_start: now, cell: None, dir: 1 }
     }
 
     /// Niveau visé (fin du fondu en cours, sinon niveau actuel).
@@ -100,6 +103,7 @@ fn activate(rt: &mut Runtime, counter: &mut u64, now: Instant) {
     rt.step = 0;
     rt.prev = None;
     rt.step_start = now;
+    rt.cell = None;
     rt.dir = 1;
 }
 
@@ -160,6 +164,24 @@ fn advance(rt: &mut Runtime, ch: &Chaser, rng: &mut u64, now: Instant) {
     rt.step = s;
     rt.dir = d;
     rt.step_start = now;
+}
+
+/// Chaser calé sur le tempo : faut-il passer au pas suivant au temps `beat` ?
+/// Allumé entre deux temps, il joue son premier pas jusqu'à la case la plus proche : ce pas dure de
+/// 0,5 à 1,5 fois les autres, jamais un éclair. Un petit recul de l'horloge (correction du tempo
+/// sur la musique) n'avance rien ; un saut (timeline déplacée) recale sans rattraper.
+fn grid_step(rt: &mut Runtime, beats: f32, beat: f64) -> bool {
+    let pos = beat / beats as f64;
+    let here = pos.floor() as i64;
+    let last = match rt.cell {
+        Some((b, last)) if b == beats => last,
+        // Durée changée en cours de route : la case en cours est déjà jouée.
+        Some(_) => here,
+        None => pos.round() as i64,
+    };
+    let next = here > last;
+    rt.cell = Some((beats, if next || here < last - 1 { here } else { last }));
+    next
 }
 
 /// Chaser joué par un emplacement (None si l'emplacement joue une scène ou est vide).
@@ -380,8 +402,8 @@ impl Playbacks {
         }
     }
 
-    /// Fait avancer les fondus et les chasers.
-    pub fn tick(&mut self, show: &Show, now: Instant) {
+    /// Fait avancer les fondus et les chasers (`beat` : compteur de temps des effets).
+    pub fn tick(&mut self, show: &Show, now: Instant, beat: f64) {
         let rng = &mut self.rng;
         for (slot, rt) in self.rt.iter_mut() {
             if let Some(f) = &rt.fade {
@@ -416,7 +438,11 @@ impl Playbacks {
             }
             // Période d'un pas = fondu + maintien (50 ms minimum pour ne pas emballer le moteur).
             let dur = Duration::from_millis((ch.fade_ms + ch.hold_ms).max(50) as u64);
-            if now.duration_since(rt.step_start) >= dur {
+            let due = match ch.beats {
+                Some(b) => grid_step(rt, b, beat),
+                None => now.duration_since(rt.step_start) >= dur,
+            };
+            if due {
                 if ch.mode == ChaserMode::Once && rt.step + 1 >= ch.steps.len() {
                     continue;
                 }
@@ -482,6 +508,7 @@ impl Playbacks {
         id_map: &HashMap<u32, usize>,
         out: &mut [f32; CHANNELS],
         now: Instant,
+        beat: f64,
     ) {
         let mut active: Vec<(&Playback, &Runtime)> = show
             .playbacks
@@ -496,7 +523,7 @@ impl Playbacks {
                     None => continue,
                 },
                 Target::Chaser(id) => match show.chasers.iter().find(|c| c.id == id) {
-                    Some(c) => chaser_values(c, rt, show, resolved, id_map, now),
+                    Some(c) => chaser_values(c, rt, show, resolved, id_map, now, beat),
                     None => continue,
                 },
                 Target::CueList(id) => match show.cuelists.iter().find(|c| c.id == id) {
@@ -599,13 +626,17 @@ fn chaser_values(
     resolved: &[Resolved],
     id_map: &HashMap<u32, usize>,
     now: Instant,
+    beat: f64,
 ) -> Vec<(usize, f32, bool)> {
     let scene = |i: usize| ch.steps.get(i).and_then(|id| show.scenes.iter().find(|s| s.id == *id));
     let Some(cur) = scene(rt.step) else { return vec![] };
     let cur = contrib(cur, resolved, id_map);
     let prev = rt.prev.and_then(scene).map(|s| contrib(s, resolved, id_map));
     let Some(prev) = prev else { return cur };
-    let t = if ch.fade_ms == 0 {
+    let t = if let (Some(b), Some((_, cell))) = (ch.beats, rt.cell) {
+        let pos = (beat / b as f64 - cell as f64) as f32;
+        if ch.beat_fade <= 0.0 { 1.0 } else { (pos / ch.beat_fade).clamp(0.0, 1.0) }
+    } else if ch.fade_ms == 0 {
         1.0
     } else {
         (now.duration_since(rt.step_start).as_secs_f32() * 1000.0 / ch.fade_ms as f32).min(1.0)

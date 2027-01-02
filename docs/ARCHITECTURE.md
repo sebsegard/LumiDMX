@@ -53,6 +53,7 @@ flowchart LR
 | `src/engine.rs` | **cœur** : état, commandes, événements, calcul des trames, timeline, MIDI |
 | `src/show.rs` | contenu d'un projet (patch, groupes, scènes…) et résolution des fixtures |
 | `src/playback.rs` | lecture des scènes / chasers / listes de cues (niveaux, fondus, flash, GO) |
+| `src/atmos.rs` | machines à fumée / brouillard : canaux réservés, hors de l'éclairage (cycle, jet, ventilation) |
 | `src/sound.rs` | son en direct : entrée audio analysée (bandes, kick, tempo, phase) |
 | `src/ai/`, `src/mcp.rs` | assistants IA : analyse audio, composition générique, serveur MCP |
 | `src/fx.rs` | effets (mouvements, intensité, couleurs), tempo |
@@ -172,7 +173,10 @@ Règles de fusion entre couches :
   devant la timeline. Au **lancement d'une timeline**, le live est relâché (`release_live`) pour
   qu'elle se voie.
 - **Faders bruts** : HTP sur les intensités ; ailleurs, ils s'appliquent seulement si ni le
-  programmer, ni un effet, ni un bouton rapide n'a écrit le canal (canaux libres : machine à fumée…).
+  programmer, ni un effet, ni un bouton rapide n'a écrit le canal (canaux non patchés…).
+- **Machines à fumée** (`atmos.rs`) : leurs canaux de débit et de ventilation sont réservés
+  (`Resolved::claimed`, sans fonction d'éclairage ni master). `render_at` les écrit en dernier : aucune
+  couche, ni le blackout, ni le Reset ne les change. Marche / arrêt non enregistré (à l'arrêt au lancement).
 - Le **programmer** ne réécrit pas un dimmer déjà animé par un effet Beam d'une scène jouée (cet effet
   est lui-même plafonné par le dimmer du programmer).
 - **Dimmer de groupe MIDI à 0** : le programmer ne garde pas de valeur, mais les fixtures sont tenues
@@ -228,7 +232,9 @@ sens, niveau, couleurs, ordre.
 - Une **scène** = des valeurs par fixture et par canal (`None` = canal non touché), plus
   éventuellement des effets.
 - Un **chaser** = une suite de scènes avec un temps de maintien, un fondu et un mode (boucle,
-  aller-retour, aléatoire, une fois).
+  aller-retour, aléatoire, une fois). **Calé sur le tempo** (`beats`, temps par pas), il suit la grille
+  des effets (`grid_step` : un pas par case de `beat / beats`) ; dans une timeline, ses temps
+  partent du début du clip.
 - Une **liste de cues** = une conduite : chaque cue joue une scène, avec un fondu depuis la cue
   précédente, un délai et un enchaînement automatique facultatif. Avec le **suivi** (tracking),
   l'état d'une cue est la superposition des scènes des cues 0 à n (`cue_state`) ; sinon sa scène

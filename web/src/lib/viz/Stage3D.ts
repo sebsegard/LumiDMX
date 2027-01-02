@@ -600,6 +600,20 @@ export class Stage3D {
       }
       lensY = 0.083;
       lensR = 0.082;
+    } else if (info.type === 'smoke') {
+      // Machine à fumée : une caisse, sa buse et sa poignée ; aucune lumière.
+      const box = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.2, 0.42), body);
+      box.position.y = 0.1;
+      const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.04, 0.06, 16), mat('#8a8a92', 0.35, 0.8));
+      nozzle.rotation.x = Math.PI / 2;
+      nozzle.position.set(0, 0.11, 0.24);
+      const handle = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.01, 6, 16, Math.PI), body);
+      handle.rotation.y = Math.PI / 2;
+      handle.position.y = 0.2;
+      root.add(box, nozzle, handle, yoke);
+      yoke.add(head);
+      lensY = 0.1;
+      lensR = 0.01;
     } else if (info.moving) {
       const base = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.12, 0.28), body);
       base.position.y = 0.06;

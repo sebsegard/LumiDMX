@@ -304,6 +304,7 @@ mod tests {
             tilt_range: Some([0.0, 0.5]),
             heads: (0..heads).map(|h| vec![h]).collect(),
             fx_pos: None,
+            claimed: vec![],
         }
     }
 

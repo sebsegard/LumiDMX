@@ -157,6 +157,7 @@ fn view(def: &FixtureDef, mode_idx: usize) -> FixtureView {
         tilt_range: None,
         heads: m.heads.clone(),
         fx_pos: None,
+        claimed: vec![],
     }
 }
 

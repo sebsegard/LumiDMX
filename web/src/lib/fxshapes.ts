@@ -113,7 +113,7 @@ export function previewPath(shape: FxShape, cat: FxCategory): string {
 
 /** Durées de cycle proposées, en temps (beats) au tempo courant. */
 export const BEATS = [0.25, 0.5, 1, 2, 4, 8, 16, 32];
-export const beatLabel = (b: number) => (b === 0.25 ? '¼' : b === 0.5 ? '½' : String(b));
+export const beatLabel = (b: number) => (b === 0.125 ? '⅛' : b === 0.25 ? '¼' : b === 0.5 ? '½' : String(b));
 
 export const COLOR_CHOICES: [string, [number, number, number]][] = [
   ['Rouge', [255, 0, 0]], ['Orange', [255, 110, 0]], ['Jaune', [255, 220, 0]], ['Vert', [0, 255, 0]],

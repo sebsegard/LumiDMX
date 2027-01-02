@@ -47,8 +47,8 @@ version : [CHANGELOG.md](CHANGELOG.md).
   scène en cours avec tout ce qui joue par-dessus, effets compris.
 
 ### Scènes, chasers, Live
-- **Scènes** (valeurs + effets éventuels) rangées en dossiers, **chasers** (maintien, fondu enchaîné,
-  boucle / aller-retour / aléatoire / une fois), **listes de cues** (GO pas à pas, fondu, délai et
+- **Scènes** (valeurs + effets éventuels) rangées en dossiers, **chasers** (pas calés sur le
+  tempo ou en ms, fondu enchaîné, boucle / aller-retour / aléatoire / une fois), **listes de cues** (GO pas à pas, fondu, délai et
   enchaînement par cue, suivi).
 - **Reset** (bandeau, télécommande) : tout arrêter et revenir à la scène de départ du projet.
 - **Page Live** : jusqu'à 8 pages de 8 × 16 playbacks, faders ou boutons, GO avec fondus, flash,
@@ -57,6 +57,9 @@ version : [CHANGELOG.md](CHANGELOG.md).
   gagne) ; un fader dose l'intensité sans fausser la couleur.
 - **Mise en attente** : bouton « Attente » ou clic droit sur des scènes du Live, puis un bouton, une touche ou une commande
   MIDI les lance toutes ensemble en éteignant les autres.
+
+- **Machines à fumée et à brouillard** : hors de l'éclairage (ni Blackout ni Reset ne les arrêtent), en
+  continu ou par cycle, avec jet manuel.
 
 ### Effets au tempo
 - **Move** (cercle, huit, balayages, vague, carré), **Beam** (pulsation, chenillard, rampe, on/off,

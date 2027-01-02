@@ -126,7 +126,8 @@ impl<'a> Ctx<'a> {
                 Value::String(s) => {
                     let n = norm(s);
                     if ["tout", "tous", "toutes", "all", "everything"].contains(&n.as_str()) {
-                        push(self.show.fixtures.iter().map(|f| f.id).collect(), &mut out);
+                        // Sans les machines à fumée, qu'aucune scène ne pilote.
+                        push(self.show.fixtures.iter().map(|f| f.id).filter(|id| !self.resolved.iter().any(|r| r.id == *id && r.is_atmos_only())).collect(), &mut out);
                     } else if let Some(g) = self.show.groups.iter().find(|g| norm(&g.name) == n) {
                         push(g.fixtures.clone(), &mut out);
                     } else if let Some(f) = self.show.fixtures.iter().find(|f| norm(&f.name) == n) {

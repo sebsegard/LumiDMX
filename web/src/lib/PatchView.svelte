@@ -268,6 +268,7 @@
         <span>N° FX (ordre des effets, réglage « N° FX du patch ») :</span>
         <button onclick={() => cmd({ t: 'patchFxPos', items: dmx.patch.map((f, i) => [f.id, i + 1]) })}>Numéroter 1…{dmx.patch.length}</button>
         <button onclick={() => cmd({ t: 'patchFxPos', items: dmx.patch.map((f) => [f.id, null]) })}>Effacer</button>
+        <button onclick={() => (dmx.atmosOpen = true)} title="Machines à fumée et à brouillard : réglages, ou désigner un appareil comme machine">☁ Fumée…</button>
       </div>
       <table>
         <thead>

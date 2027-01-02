@@ -1,7 +1,8 @@
 // Aides pour scènes, chasers et playbacks.
 // Partagées entre plusieurs vues (Programmer, Scènes, Live, télécommande) ;
 // elles lisent `dmx` et envoient les commandes correspondantes au moteur.
-import { dmx, cmd, type SceneSummary, type Target } from './dmx.svelte';
+import { dmx, cmd, type Chaser, type FixtureView, type SceneSummary, type Target } from './dmx.svelte';
+import { beatLabel } from './fxshapes';
 
 /** Nombre de pages de playbacks de la vue Live (slot absolu = page × perPage() + index). */
 export const PAGES = 8;
@@ -15,6 +16,21 @@ export const MODE_LABEL = {
   random: 'Aléatoire',
   once: 'Une fois',
 } as const;
+
+/** Projecteurs du patch : sans les machines à fumée, que rien dans l'éclairage ne pilote. */
+export const lights = (): FixtureView[] => dmx.patch.filter((f) => !f.claimed?.length || f.claimed.length < f.channels.length);
+
+/** Durée d'un pas de chaser : « ½ temps » ou « 400 ms ». */
+export const stepLabel = (c: Chaser): string => (c.beats ? `${beatLabel(c.beats)} temps` : `${c.holdMs + c.fadeMs} ms`);
+
+/** Chasers allumés par les playbacks, avec leur pas en cours. */
+export function playingChasers(): { chaser: Chaser; step: number }[] {
+  return dmx.playbacks.flatMap((p) => {
+    const st = dmx.pb[p.slot];
+    const chaser = p.target.kind === 'chaser' && st?.on ? dmx.chasers.find((c) => c.id === p.target.id) : undefined;
+    return chaser ? [{ chaser, step: st.step }] : [];
+  });
+}
 
 /** Nom de la scène, du chaser ou de la liste de cues visé (« ? » s'il a été supprimé). */
 export function targetName(t: Target): string {

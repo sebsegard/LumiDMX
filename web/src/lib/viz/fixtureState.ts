@@ -10,7 +10,7 @@
 //    ici à partir du temps `t`, car la trame DMX ne contient qu'une consigne (« strobe 10 Hz »).
 import { startOf, type Attr, type Capability, type FixtureView } from '../dmx.svelte';
 
-export type FixtureType = 'spot' | 'wash' | 'par' | 'dimmer' | 'bar' | 'blinder';
+export type FixtureType = 'spot' | 'wash' | 'par' | 'dimmer' | 'bar' | 'blinder' | 'smoke';
 
 /** Canal reconnu : adresse absolue dans la trame (tous univers à la suite), canal fin (16 bits) et plages. */
 interface Ch {
@@ -90,7 +90,8 @@ function blinderEyes(f: FixtureView, mix: { attr: Attr; addr: number }[]) {
 
 /** Analyse les canaux d'une fixture du patch (adresses absolues, type visuel, têtes). */
 export function fixtureInfo(f: FixtureView): FixtureInfo {
-  const chans = f.channels.map((c, i) => ({ ...c, addr: startOf(f) + i }));
+  // Canaux d'une machine à fumée : ils ne produisent pas de lumière.
+  const chans = f.channels.map((c, i) => ({ ...c, attr: f.claimed?.includes(i) ? ('nothing' as Attr) : c.attr, addr: startOf(f) + i }));
   const fineOf = (attr: Attr, idx: number) => {
     // Canal fin du même attribut placé après le canal grossier.
     const fine = chans.find((c, j) => c.attr === attr && c.fine && j !== idx);
@@ -114,11 +115,12 @@ export function fixtureInfo(f: FixtureView): FixtureInfo {
   else if (moving) type = gobos.length ? 'spot' : 'wash';
   else if (mix.length || cmy || one('colorWheel')) type = 'par';
   else type = kind.includes('dimmer') || chans.length <= 2 ? 'dimmer' : 'par';
+  if (f.claimed?.length && !moving && !mix.length && !cmy) type = 'smoke';
   const inHeads = (f.heads ?? []).length;
   const blinder = type === 'par' && !inHeads ? blinderEyes(f, mix) : { eyes: 0, heads: [] };
   if (blinder.eyes > 1) type = 'blinder';
   // Angle (°) et flux (lm) typiques par type, modifiables projecteur par projecteur dans le plateau.
-  const defs: Record<FixtureType, [number, number]> = { spot: [16, 3500], wash: [25, 2500], par: [25, 1200], dimmer: [36, 2200], bar: [5, 3000], blinder: [60, 10000] };
+  const defs: Record<FixtureType, [number, number]> = { spot: [16, 3500], wash: [25, 2500], par: [25, 1200], dimmer: [36, 2200], bar: [5, 3000], blinder: [60, 10000], smoke: [10, 0] };
   // Têtes (mode pixels) : chaque tête garde ses propres canaux de couleur et de dimmer.
   const inHead = new Set((f.heads ?? []).flat());
   const heads = inHeads > 1
@@ -251,7 +253,7 @@ function wheelColor(caps: Capability[], v: number, t: number): [number, number, 
 /** Calcule l'état visuel à l'instant t (secondes). */
 export function visualState(info: FixtureInfo, f: Uint8Array, t: number): VisualState {
   // Intensité : produit des dimmers (général × dimmer de la source).
-  let intensity = 1;
+  let intensity = info.type === 'smoke' ? 0 : 1;
   for (const d of info.dimmers) intensity *= val16(f, d);
 
   // Couleur : mélange additif, CMY soustractif ou roue.

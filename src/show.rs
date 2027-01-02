@@ -111,6 +111,12 @@ pub struct Chaser {
     pub mode: ChaserMode,
     #[serde(default)]
     pub folder: String,
+    /// Calé sur le tempo : durée d'un pas en temps (None : durées en ms ci-dessus).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beats: Option<f32>,
+    /// Calé sur le tempo : part du pas occupée par le fondu enchaîné (0 = coupe franche, 1 = tout le pas).
+    #[serde(default)]
+    pub beat_fade: f32,
 }
 
 /// Cue d'une liste : une scène, avec son fondu d'entrée, un délai avant ce fondu, et
@@ -368,6 +374,9 @@ pub struct Show {
     /// Scène (ou chaser) jouée par le bouton Reset, une fois tout arrêté (None : noir).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_target: Option<Target>,
+    /// Machines à fumée et à brouillard (voir `atmos`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub atmos: Vec<crate::atmos::Atmos>,
 }
 
 /// Bouton rapide du bandeau (à côté du Blackout).
@@ -500,9 +509,16 @@ pub struct Resolved {
     /// Têtes (cellules) : positions des canaux de chaque tête dans la fixture.
     pub heads: Vec<Vec<usize>>,
     pub fx_pos: Option<f32>,
+    /// Canaux réservés à la machine à fumée (positions) : hors de l'éclairage, voir `atmos`.
+    pub claimed: Vec<usize>,
 }
 
 impl Resolved {
+    /// Machine à fumée sans rien d'autre à piloter : n'a pas sa place parmi les projecteurs.
+    pub fn is_atmos_only(&self) -> bool {
+        !self.claimed.is_empty() && self.claimed.len() == self.channels.len()
+    }
+
     /// Plages de valeurs nommées (gobos, roues de couleur…) du canal à la position `pos`.
     pub fn capabilities(&self, pos: usize) -> &[Capability] {
         match &self.def {
@@ -556,6 +572,8 @@ pub struct FixtureView {
     /// Têtes (cellules) : positions des canaux de chaque tête.
     pub heads: Vec<Vec<usize>>,
     pub fx_pos: Option<f32>,
+    /// Canaux réservés à la machine à fumée (positions).
+    pub claimed: Vec<usize>,
 }
 
 /// Résout une fixture patchée avec la bibliothèque : liste de ses canaux à adresse absolue,
@@ -594,7 +612,7 @@ pub fn resolve(p: &Patched, lib: &Library) -> Resolved {
         .and_then(|d| d.modes.get(mode_idx))
         .map(|m| m.heads.iter().map(|h| h.iter().copied().filter(|&p| p < n).collect::<Vec<_>>()).filter(|h| !h.is_empty()).collect())
         .unwrap_or_default();
-    Resolved { id: p.id, def, mode_idx, channels, pan_range: p.pan_range, tilt_range: p.tilt_range, heads, fx_pos: p.fx_pos }
+    Resolved { id: p.id, def, mode_idx, channels, pan_range: p.pan_range, tilt_range: p.tilt_range, heads, fx_pos: p.fx_pos, claimed: vec![] }
 }
 
 /// Construit la vue interface d'une fixture à partir de son patch et de sa résolution.
@@ -646,6 +664,7 @@ pub fn view(p: &Patched, r: &Resolved) -> FixtureView {
         tilt_range: p.tilt_range,
         heads: r.heads.clone(),
         fx_pos: p.fx_pos,
+        claimed: r.claimed.clone(),
     }
 }
 
@@ -1217,15 +1236,26 @@ impl Show {
         let (hold_ms, fade_ms) = (hold_ms.min(MAX_MS), fade_ms.min(MAX_MS));
         if let Some(c) = id.and_then(|id| self.chasers.iter_mut().find(|c| c.id == id)) {
             let folder = folder.unwrap_or_else(|| c.folder.clone());
-            *c = Chaser { id: c.id, name, steps, hold_ms, fade_ms, mode, folder };
+            *c = Chaser { id: c.id, name, steps, hold_ms, fade_ms, mode, folder, beats: c.beats, beat_fade: c.beat_fade };
             let id = c.id;
             self.sync_folders();
             return Ok(id);
         }
         let id = self.new_id();
-        self.chasers.push(Chaser { id, name, steps, hold_ms, fade_ms, mode, folder: folder.unwrap_or_default() });
+        self.chasers.push(Chaser { id, name, steps, hold_ms, fade_ms, mode, folder: folder.unwrap_or_default(), beats: None, beat_fade: 0.0 });
         self.sync_folders();
         Ok(id)
+    }
+
+    /// Cale un chaser sur le tempo (`beats` temps par pas), ou le remet en ms (None).
+    /// `fade` : part du pas en fondu (None : inchangée).
+    pub fn chaser_beats(&mut self, id: u32, beats: Option<f32>, fade: Option<f32>) -> Result<(), String> {
+        let c = self.chasers.iter_mut().find(|c| c.id == id).ok_or("chaser introuvable")?;
+        c.beats = beats.filter(|b| b.is_finite()).map(|b| b.clamp(0.125, 64.0));
+        if let Some(f) = fade.filter(|f| f.is_finite()) {
+            c.beat_fade = f.clamp(0.0, 1.0);
+        }
+        Ok(())
     }
 
     /// Supprime un chaser et ses références (playbacks, clips de timeline).

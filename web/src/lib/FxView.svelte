@@ -11,7 +11,8 @@
   import SceneFxCard from './SceneFxCard.svelte';
   import { dmx, cmd, type FxCategory, type FixtureView } from './dmx.svelte';
   import { CATEGORIES, SHAPES, SHAPE_LABEL, MAX_PER_CATEGORY, previewPath, colorPreview, CAT_COLOR, categoryOf } from './fxshapes';
-  import { groupActive, toggleGroup } from './shows';
+  import { groupActive, toggleGroup, lights, playingChasers } from './shows';
+  import ChaserBeats from './ChaserBeats.svelte';
 
   type Page = 'overview' | FxCategory;
   let page = $state<Page>('overview');
@@ -44,7 +45,7 @@
     if (c === 'color') return (has('red') && has('green') && has('blue')) || (has('cyan') && has('magenta') && has('yellow'));
     return ['dimmer', 'red', 'green', 'blue', 'white', 'amber', 'uv', 'warmWhite', 'coldWhite', 'lime', 'indigo'].some(has);
   }
-  let compatible = $derived(cat ? dmx.patch.filter((f) => dmx.selection.includes(f.id) && eligible(f, cat)).length : 0);
+  let compatible = $derived(cat ? lights().filter((f) => dmx.selection.includes(f.id) && eligible(f, cat)).length : 0);
   const NEEDS = { move: 'pan/tilt', color: 'mélange RGB ou CMY', beam: 'intensité' } as const;
   function fxOf(id: number, c: FxCategory) {
     return dmx.fx.find((e) => e.category === c && e.on && e.fixtures.includes(id));
@@ -100,6 +101,20 @@
     </button>
   </div>
 
+  {#if cat === null && playingChasers().length}
+    <!-- Chasers en cours : vitesse en temps, comme le cycle des effets. -->
+    <section class="scenefx">
+      {#each playingChasers() as c (c.chaser.id)}
+        <div class="sfx chase">
+          <span class="sfxtitle">Chaser « {c.chaser.name} »</span>
+          <span class="meta">pas {c.step + 1}/{c.chaser.steps.length}</span>
+          <span class="meta">temps par pas</span>
+          <ChaserBeats chaser={c.chaser} />
+        </div>
+      {/each}
+    </section>
+  {/if}
+
   {#if sceneFx.length}
     <!-- Effets des scènes en cours (playbacks) : réglables pendant qu'elles jouent. -->
     <section class="scenefx">
@@ -151,13 +166,13 @@
   {:else}
     <!-- Page d'une catégorie -->
     <section class="pick">
-      <button onclick={() => select(dmx.patch.map((f) => f.id))}>Tout</button>
+      <button onclick={() => select(lights().map((f) => f.id))}>Tout</button>
       <button onclick={() => select([])}>Aucun</button>
       {#each dmx.groups as g (g.id)}
         <button class={['chip', { on: groupActive(g.fixtures) }]} title="Ajouter / retirer ce groupe de la sélection" onclick={() => toggleGroup(g.fixtures)}>{g.name}</button>
       {/each}
       <span class="sep"></span>
-      {#each dmx.patch as f (f.id)}
+      {#each lights() as f (f.id)}
         <button
           class={['fix', { on: dmx.selection.includes(f.id), busy: !!fxOf(f.id, cat), nope: !eligible(f, cat) }]}
           title={!eligible(f, cat)
@@ -213,6 +228,13 @@
 </div>
 
 <style>
+  .sfx.chase {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
   .fx {
     flex: 1;
     display: flex;

@@ -42,6 +42,7 @@ use crate::playback::{PbState, Playbacks};
 use crate::timeline::{Clip, ClipTarget, Setlist, Timeline, TimelinePatch};
 use crate::package;
 use crate::project::{self, ProjectInfo};
+use crate::atmos::{self, Atmos, AtmosRun, AtmosView};
 use crate::show::{
     self, ButtonMode, Chaser, ChaserMode, FixtureView, Group, ItemKind, LiveLayout, Playback, Preset, PresetKind, QuickButton, QuickConfig, QuickKind, Resolved, Scene, SceneSummary,
     Show, Target,
@@ -101,6 +102,8 @@ pub enum Event {
     Projects { list: Vec<ProjectInfo> },
     Scenes { scenes: Vec<SceneSummary> },
     Chasers { chasers: Vec<Chaser> },
+    /// Machines à fumée et à brouillard : réglages et état de marche.
+    Atmos { machines: Vec<AtmosView> },
     Playbacks { playbacks: Vec<Playback> },
     /// Disposition de la vue Live et noms de ses pages.
     Live { layout: LiveLayout, pages: Vec<String> },
@@ -263,7 +266,24 @@ pub enum Command {
         mode: ChaserMode,
         #[serde(default)]
         folder: Option<String>,
+        /// Calé sur le tempo : temps par pas (absent : durées en ms), et part du pas en fondu.
+        #[serde(default)]
+        beats: Option<f32>,
+        #[serde(default)]
+        beat_fade: Option<f32>,
     },
+    /// Change la durée des pas d'un chaser, en temps (None : retour aux durées en ms). Il continue
+    /// de jouer, recalé sur la nouvelle grille.
+    ChaserBeats { id: u32, beats: Option<f32> },
+    /// Réglages d'une machine à fumée (ou désigne une fixture comme telle).
+    AtmosSet { config: Atmos },
+    /// Traite une fixture quelconque (gradateur…) comme une machine à fumée, ou cesse de le faire.
+    AtmosAdd { fixture: u32 },
+    AtmosRemove { fixture: u32 },
+    /// Marche / arrêt (None : bascule) d'une machine, ou de toutes (fixture None).
+    AtmosRun { fixture: Option<u32>, on: Option<bool> },
+    /// Jet manuel ; un nouvel appui pendant le jet le coupe.
+    AtmosJet { fixture: Option<u32> },
     FolderCreate { path: String },
     FolderRename { path: String, name: String },
     /// Supprime un dossier ; son contenu remonte d'un niveau.
@@ -387,6 +407,7 @@ pub enum Command {
     AiLock { on: bool },
     /// Reset : arrête tout (playbacks, programmer, effets live, boutons rapides, timeline et
     /// enchaînement, faders bruts, masters de groupe, blackout) puis joue la scène de départ.
+    /// Les machines à fumée continuent.
     Reset,
     /// Scène (ou chaser) jouée par le Reset (None : noir).
     StartTarget { target: Option<Target> },
@@ -564,6 +585,9 @@ struct State {
     /// jusqu'à ce que le fader remonte ou qu'une scène qui les allume soit lancée
     /// (`scene_takes_over`). Le programmer, lui, ne garde pas de valeur. Non enregistré.
     dim_zero: std::collections::HashSet<u32>,
+    /// Machines à fumée en marche ; dernier état diffusé. Non enregistré.
+    atmos: HashMap<u32, AtmosRun>,
+    atmos_sent: Vec<AtmosView>,
     /// Origine des temps du strobe.
     t0: Instant,
     /// Lecture des shows timecodés.
@@ -652,7 +676,7 @@ fn load_library(dir: &Path) -> Library {
 /// Lancement d'une timeline (et Reset) : tout ce qui joue en live passerait par-dessus (playbacks, programmer,
 /// effets live, boutons rapides, dimmers de groupe à 0) et la masquerait ; on le relâche. Les effets
 /// live sont éteints, pas supprimés. Restent : masters de groupe, grand master, faders bruts (canaux
-/// non patchés : machine à fumée…).
+/// non patchés) et machines à fumée (voir `atmos`).
 fn release_live(s: &mut State) -> Vec<Event> {
     let mut evs = Vec::new();
     s.pb.release_all();
@@ -698,7 +722,7 @@ fn timeline_scenes(st: &State) -> Vec<(u32, f32)> {
             ClipTarget::Scene(id) => Some((id, l)),
             ClipTarget::Chaser(id) => {
                 let ch = st.show.chasers.iter().find(|x| x.id == id)?;
-                let (cur, _, _) = crate::timeline::chaser_at(ch, t - c.start, c.id)?;
+                let (cur, _, _) = crate::timeline::chaser_at(ch, t - c.start, c.id, tl.bpm.unwrap_or(st.fx.bpm))?;
                 ch.steps.get(cur).map(|s| (*s, l))
             }
             ClipTarget::Quick(_) => None,
@@ -721,7 +745,7 @@ fn apply_timeline(st: &State, f: &mut [f32; CHANNELS]) {
         let vals = match c.target {
             ClipTarget::Scene(id) => scene(id),
             ClipTarget::Chaser(id) => st.show.chasers.iter().find(|x| x.id == id).and_then(|ch| {
-                let (cur, prev, k) = crate::timeline::chaser_at(ch, t - c.start, c.id)?;
+                let (cur, prev, k) = crate::timeline::chaser_at(ch, t - c.start, c.id, tl.bpm.unwrap_or(st.fx.bpm))?;
                 let cur = scene(*ch.steps.get(cur)?)?;
                 Some(match prev.and_then(|p| ch.steps.get(p)).and_then(|p| scene(*p)) {
                     Some(prev) => crate::playback::crossfade(prev, cur, k),
@@ -805,6 +829,7 @@ fn record_timeline(st: &mut State) {
 /// playbacks, effets). À appeler après toute modification du patch ou de la bibliothèque.
 fn rebuild(st: &mut State, lib: &Library) {
     st.resolved = st.show.fixtures.iter().map(|p| show::resolve(p, lib)).collect();
+    atmos::claim(&mut st.show, &mut st.resolved, &mut st.atmos);
     let resolved = &st.resolved;
     st.programmer.retain(|id, v| resolved.iter().any(|r| r.id == *id && r.channels.len() == v.len()));
     let prog = &st.programmer;
@@ -874,6 +899,8 @@ fn midi_feedback(st: &mut State) {
             // Voyant allumé tant qu'il y a quelque chose à lancer.
             MidiAction::ArmedGo => Some(if st.armed.is_empty() { 0 } else { 127 }),
             MidiAction::TimelinePlay => Some(if st.tl.playing { 127 } else { 0 }),
+            MidiAction::AtmosRun => Some(if st.atmos.values().any(|r| r.on) { 127 } else { 0 }),
+            MidiAction::AtmosJet => Some(if st.atmos_sent.iter().any(|a| a.jet) { 127 } else { 0 }),
             _ => None,
         };
         if let Some(v) = v {
@@ -1114,6 +1141,7 @@ fn structure_events(st: &State) -> Vec<Event> {
         Event::Presets { presets: st.show.presets.clone() },
         Event::ProgRefs { refs: valid_refs(st) },
         Event::CueLists { cuelists: st.show.cuelists.clone() },
+        Event::Atmos { machines: atmos::views(&st.show, &st.resolved, &st.atmos, Instant::now()) },
     ]
 }
 
@@ -2021,6 +2049,8 @@ impl Engine {
             quick_on: vec![],
             armed: vec![],
             blinder_off: None,
+            atmos: HashMap::new(),
+            atmos_sent: vec![],
             vdim: HashMap::new(),
             dim_zero: Default::default(),
             t0: Instant::now(),
@@ -2268,6 +2298,7 @@ impl Engine {
         st.selection.clear();
         st.pb.clear();
         st.armed.clear();
+        st.atmos.clear();
         st.fx.effects.clear();
         st.midi_fb.clear(); // contrôleurs : renvoyer l'état des nouveaux mappings
         st.midi_learn = None;
@@ -2547,10 +2578,29 @@ impl Engine {
                 evs.push(Event::Selection { ids: s.selection.clone() });
                 evs.push(fx_event(s));
             }
-            Command::ChaserSave { id, name, steps, hold_ms, fade_ms, mode, folder } => {
-                s.show.chaser_save(id, name, steps, hold_ms, fade_ms, mode, folder)?;
+            Command::ChaserSave { id, name, steps, hold_ms, fade_ms, mode, folder, beats, beat_fade } => {
+                let id = s.show.chaser_save(id, name, steps, hold_ms, fade_ms, mode, folder)?;
+                s.show.chaser_beats(id, beats, beat_fade)?;
                 save = true;
             }
+            Command::ChaserBeats { id, beats } => {
+                s.show.chaser_beats(id, beats, None)?;
+                save = true;
+            }
+            Command::AtmosSet { config } => {
+                atmos::set(&mut s.show, &s.resolved, config)?;
+                save = true;
+            }
+            Command::AtmosAdd { fixture } => {
+                atmos::add(&mut s.show, &s.resolved, fixture)?;
+                save = true;
+            }
+            Command::AtmosRemove { fixture } => {
+                s.show.atmos.retain(|a| a.fixture != fixture);
+                save = true;
+            }
+            Command::AtmosRun { fixture, on } => atmos::switch(&s.show, &mut s.atmos, fixture, on, Instant::now()),
+            Command::AtmosJet { fixture } => atmos::jet(&s.show, &mut s.atmos, fixture, Instant::now()),
             Command::FolderCreate { path } => {
                 s.show.folder_create(&path)?;
                 save = true;
@@ -3420,6 +3470,7 @@ impl Engine {
     ///    si aucune couche 5 à 7 n'a écrit le canal ;
     /// 9. zones pan/tilt (`apply_zones`), puis aperçu de limite de zone ;
     /// 10. dimmer virtuel des fixtures sans dimmer (`apply_vdim`), masters de groupe ;
+    ///     puis machines à fumée, seules maîtresses de leurs canaux (`atmos`) ;
     /// 11. copie « avant master » (`pre`, affichée par les faders), puis grand master et blackout
     ///     sur les canaux soumis au master (dimmer, ou couleurs des fixtures sans dimmer, et
     ///     canaux non patchés).
@@ -3446,7 +3497,6 @@ impl Engine {
                 intensity[c.addr] = c.attr.is_intensity();
             }
         }
-        s.pb.tick(&s.show, now);
         s.fx.tick(now);
         // Timeline en lecture avec un tempo : les effets suivent le tempo et les temps du morceau.
         if tl_playing {
@@ -3455,9 +3505,11 @@ impl Engine {
                 s.fx.beat = beat;
             }
         }
+        // Après le tempo : les chasers calés sur les temps lisent la même horloge que les effets.
+        s.pb.tick(&s.show, now, s.fx.beat);
         // Timeline d'abord : les playbacks joués en live passent par-dessus.
         apply_timeline(s, &mut f);
-        s.pb.apply(&s.show, &s.resolved, &s.id_map, &mut f, now);
+        s.pb.apply(&s.show, &s.resolved, &s.id_map, &mut f, now, s.fx.beat);
         // Effets des scènes jouées par les playbacks (avant le programmer, qui garde la priorité).
         let scene_beam_dim;
         {
@@ -3543,6 +3595,11 @@ impl Engine {
         }
         apply_vdim(s, out);
         apply_group_masters(s, out);
+        // Machines à fumée : canaux réservés, hors de toutes les couches et du master. Seul un fader
+        // brut (vue Canaux) peut encore les monter, pour un essai.
+        for (addr, v) in atmos::values(&s.show, &s.resolved, &s.atmos, now) {
+            out[addr] = v.max(s.raw[addr]);
+        }
         s.pre.copy_from_slice(out);
         // Grand master / blackout, arrondi au plus proche.
         let m = if s.blackout { 0 } else { s.master as u16 };
@@ -3657,6 +3714,11 @@ impl Engine {
             if views != s.scene_fx_sent {
                 s.scene_fx_sent = views.clone();
                 evs.push(Event::SceneFx { list: views });
+            }
+            let machines = atmos::views(&s.show, &s.resolved, &s.atmos, Instant::now());
+            if machines != s.atmos_sent {
+                s.atmos_sent = machines.clone();
+                evs.push(Event::Atmos { machines });
             }
             midi_feedback(s);
             if s.fx.bpm != s.bpm_sent {
@@ -4225,6 +4287,8 @@ fn action_commands(s: &mut State, action: &MidiAction, value: u8, press: bool, e
             }
         }
         MidiAction::SetlistNext if press => cmds.push(Command::SetlistNext),
+        MidiAction::AtmosRun if press => cmds.push(Command::AtmosRun { fixture: None, on: None }),
+        MidiAction::AtmosJet if press => cmds.push(Command::AtmosJet { fixture: None }),
         MidiAction::TargetGo { target } if press => {
             let (sl, new) = target_slot(*target);
             if new {
@@ -4442,7 +4506,7 @@ mod tests {
         assert_eq!(out(&e), (0, 0));
 
         // Chaser : rouge puis vert, 1 s par pas, déterministe selon la date.
-        e.apply(Command::ChaserSave { id: None, name: "RV".into(), steps: vec![red, green], hold_ms: 1000, fade_ms: 0, mode: ChaserMode::Loop, folder: None }).unwrap();
+        e.apply(Command::ChaserSave { id: None, name: "RV".into(), steps: vec![red, green], hold_ms: 1000, fade_ms: 0, mode: ChaserMode::Loop, folder: None, beats: None, beat_fade: None }).unwrap();
         let ch = e.state.lock().unwrap().show.chasers[0].id;
         e.apply(Command::ClipSave { timeline: tl, clip: clip(2, 10.0, 10.0, 0.0, ClipTarget::Chaser(ch)) }).unwrap();
         e.apply(Command::TlSeek { at: 10.5 }).unwrap();
@@ -5695,7 +5759,7 @@ mod tests {
         e.apply(Command::SceneRecord { id: None, name: Some("Beam".into()), folder: None, with_fx: true }).unwrap();
         e.apply(Command::FxStopAll { category: None }).unwrap();
         let beam = e.state.lock().unwrap().show.scenes.iter().find(|s| s.name == "Beam").unwrap().id;
-        e.apply(Command::ChaserSave { id: None, name: "C".into(), steps: vec![half, full], hold_ms: 100, fade_ms: 0, mode: ChaserMode::Loop, folder: None })
+        e.apply(Command::ChaserSave { id: None, name: "C".into(), steps: vec![half, full], hold_ms: 100, fade_ms: 0, mode: ChaserMode::Loop, folder: None, beats: None, beat_fade: None })
             .unwrap();
         let chaser = e.state.lock().unwrap().show.chasers[0].id;
         let targets = [Target::Scene(half), Target::Scene(full), Target::Scene(beam), Target::Chaser(chaser)];
@@ -6132,7 +6196,7 @@ mod tests {
             hold_ms: 100,
             fade_ms: 0,
             mode: ChaserMode::Loop,
-            folder: Some("Concert".into()),
+            folder: Some("Concert".into()), beats: None, beat_fade: None
         })
         .unwrap();
         let folders = |e: &Engine| e.state.lock().unwrap().show.folders.clone();
@@ -6174,7 +6238,7 @@ mod tests {
             hold_ms: 400,
             fade_ms: 200,
             mode: ChaserMode::PingPong,
-            folder: None,
+            folder: None, beats: None, beat_fade: None
         })
         .unwrap();
         let cid = e.state.lock().unwrap().show.chasers[0].id;
@@ -6208,7 +6272,7 @@ mod tests {
         assert_eq!(e.state.lock().unwrap().pb.states()[0].step, 0);
 
         // Mode « une fois » : s'arrête sur le dernier pas
-        e.apply(Command::ChaserSave { id: Some(cid), name: "RVB".into(), steps, hold_ms: 0, fade_ms: 0, mode: ChaserMode::Once, folder: None })
+        e.apply(Command::ChaserSave { id: Some(cid), name: "RVB".into(), steps, hold_ms: 0, fade_ms: 0, mode: ChaserMode::Once, folder: None, beats: None, beat_fade: None })
             .unwrap();
         let t = Instant::now();
         for i in 1..10 {
@@ -6216,6 +6280,102 @@ mod tests {
         }
         assert_eq!(e.state.lock().unwrap().pb.states()[0].step, 2);
         assert_eq!(rgb(frame(&e, t + Duration::from_secs(1))), (0, 0, 255));
+    }
+
+    /// Chaser calé sur le tempo : un pas par case de la grille des effets, durée changée en cours de
+    /// route, fondu en part du pas.
+    #[test]
+    fn chaser_on_beats() {
+        let (e, par, _) = rig();
+        let steps: Vec<u32> = [("R", (255, 0, 0)), ("V", (0, 255, 0)), ("B", (0, 0, 255))]
+            .map(|(name, (r, g, b))| scene(&e, vec![par], vec![Command::ProgAttr { attr: Attr::Dimmer, v: 1.0 }, Command::ProgColor { r, g, b, heads: None }], name))
+            .to_vec();
+        e.apply(Command::ChaserSave { id: None, name: "L".into(), steps, hold_ms: 10, fade_ms: 0, mode: ChaserMode::Loop, folder: None, beats: Some(1.0), beat_fade: Some(0.5) }).unwrap();
+        let cid = e.state.lock().unwrap().show.chasers[0].id;
+        // Horloge tenue à la main : aucun temps ne s'écoule entre deux trames au même instant.
+        let now = Instant::now() + Duration::from_secs(1);
+        let at = |beat: f64| {
+            e.state.lock().unwrap().fx.beat = beat;
+            let o = frame(&e, now);
+            (e.state.lock().unwrap().pb.states()[0].step, (o[1], o[2], o[3]))
+        };
+        frame(&e, now);
+        e.state.lock().unwrap().fx.beat = 10.8;
+        e.apply(Command::TargetPlay { target: Target::Chaser(cid), on: true }).unwrap();
+        frame(&e, now);
+        e.apply(Command::PlaybackLevel { slot: 0, v: 1.0 }).unwrap();
+        // Lancé juste avant le temps 11 : ce temps n'avale pas le premier pas.
+        assert_eq!(at(10.9).0, 0);
+        assert_eq!(at(11.1), (0, (255, 0, 0)));
+        let (s, (r, g, _)) = at(12.25);
+        assert_eq!(s, 1);
+        assert!((120..=135).contains(&r) && (120..=135).contains(&g), "mi-fondu : {r} {g}");
+        assert_eq!(at(12.6).1, (0, 255, 0));
+        assert_eq!(at(11.95).0, 1, "petit recul de l'horloge");
+        assert_eq!(at(12.9).0, 1);
+        assert_eq!(at(13.0).0, 2);
+        // Deux fois plus lent, sans sauter de pas : prochain changement au temps 14.
+        e.apply(Command::ChaserBeats { id: cid, beats: Some(2.0) }).unwrap();
+        assert_eq!(at(13.9).0, 2);
+        assert_eq!(at(14.0).0, 0);
+        assert_eq!(at(15.9).0, 0);
+        // Saut en arrière (timeline déplacée) : recalé, puis un pas à la fois.
+        assert_eq!(at(3.0).0, 0);
+        assert_eq!(at(4.1).0, 1);
+    }
+
+    /// Machine à fumée : hors des scènes, effets, masters, blackout et Reset ; cycle, jet, arrêt.
+    #[test]
+    fn smoke_machine() {
+        let (e, par, _) = rig();
+        add(&e, "generic/machine-brouillard", "2 canaux", 100);
+        add(&e, "generic/machine-fum-e", "1 canal", 110);
+        add(&e, "generic/dimmer", "1 canal", 120);
+        let id = |a: u16| e.state.lock().unwrap().show.fixtures.iter().find(|f| f.address == a).unwrap().id;
+        let (haze, smoke, dim) = (id(100), id(110), id(120));
+        {
+            let s = e.state.lock().unwrap();
+            assert_eq!(s.show.atmos.len(), 2, "reconnues à leur type");
+            let h = &s.show.atmos[0];
+            assert_eq!((h.output, h.fan, h.cycle), (0, Some(1), false));
+        }
+        let out = |ms: u64| {
+            let o = frame(&e, Instant::now() + Duration::from_millis(ms));
+            (o[99], o[100], o[109], o[119])
+        };
+        // À l'arrêt ; une scène ou le programmer ne la font pas partir.
+        e.apply(Command::Select { ids: vec![haze, smoke, par] }).unwrap();
+        e.apply(Command::ProgChannel { fixture: haze, pos: 0, v: 200 }).unwrap();
+        e.apply(Command::ProgAttr { attr: Attr::Dimmer, v: 1.0 }).unwrap();
+        assert_eq!(out(0), (0, 0, 0, 0));
+        // Brouillard en continu : ni blackout, ni master, ni Reset ne l'arrêtent.
+        e.apply(Command::AtmosRun { fixture: Some(haze), on: Some(true) }).unwrap();
+        e.apply(Command::Master { v: 0 }).unwrap();
+        e.apply(Command::Blackout { on: true }).unwrap();
+        assert_eq!(out(0), (128, 128, 0, 0));
+        e.apply(Command::Reset).unwrap();
+        assert_eq!(out(0), (128, 128, 0, 0));
+        // Fumée par cycle : 3 s toutes les 60 s.
+        e.apply(Command::AtmosRun { fixture: Some(smoke), on: Some(true) }).unwrap();
+        assert_eq!((out(1000).2, out(5000).2, out(59_000).2, out(61_000).2), (255, 0, 0, 255));
+        // Arrêt de tout (bascule), puis jet manuel, qui s'arrête seul, ou à un nouvel appui.
+        e.apply(Command::AtmosRun { fixture: None, on: None }).unwrap();
+        assert_eq!(out(1000), (0, 0, 0, 0));
+        e.apply(Command::AtmosJet { fixture: Some(smoke) }).unwrap();
+        assert_eq!((out(1000).2, out(4000).2), (255, 0));
+        e.apply(Command::AtmosJet { fixture: Some(smoke) }).unwrap();
+        assert_eq!(out(0).2, 0);
+        // Une machine branchée sur un gradateur ordinaire, désignée à la main.
+        e.apply(Command::AtmosAdd { fixture: dim }).unwrap();
+        e.apply(Command::AtmosJet { fixture: Some(dim) }).unwrap();
+        e.apply(Command::Blackout { on: true }).unwrap();
+        assert_eq!(out(0).3, 255);
+        // Redevenue un gradateur : plus rien.
+        e.apply(Command::AtmosRemove { fixture: dim }).unwrap();
+        assert_eq!(out(0).3, 0);
+        // Réglages enregistrés avec le projet, pas l'état de marche.
+        let text = serde_json::to_string(&e.state.lock().unwrap().show).unwrap();
+        assert!(text.contains("\"atmos\"") && serde_json::from_str::<Show>(&text).unwrap().atmos.len() == 2);
     }
 
     /// Effets live : démarrage, allumage, réglages, arrêt.

@@ -6,7 +6,7 @@
   // par le moteur (`select` → dmx.selection). Le rangement et les plis sont propres au navigateur.
   import { dmx, cmd, fmtAddr, type FixtureView } from './dmx.svelte';
   import { previewColor } from './fixtures';
-  import { groupActive, toggleGroup } from './shows';
+  import { groupActive, toggleGroup, lights } from './shows';
 
   type Sort = 'group' | 'model' | 'universe';
   interface Block { key: string; name: string; group: number | null; list: FixtureView[]; all: FixtureView[] }
@@ -33,7 +33,8 @@
   let words = $derived(plain(query).split(/\s+/).filter(Boolean));
   const match = (text: string) => words.every((w) => plain(text).includes(w));
 
-  let byId = $derived(new Map(dmx.patch.map((f) => [f.id, f])));
+  let patch = $derived(lights());
+  let byId = $derived(new Map(patch.map((f) => [f.id, f])));
   let blocks = $derived.by<Block[]>(() => {
     const out: Block[] = [];
     const add = (key: string, name: string, group: number | null, all: FixtureView[]) => {
@@ -43,7 +44,7 @@
     };
     const split = (prefix: string, name: (f: FixtureView) => string) => {
       const m = new Map<string, FixtureView[]>();
-      for (const f of dmx.patch) m.set(name(f), [...(m.get(name(f)) ?? []), f]);
+      for (const f of patch) m.set(name(f), [...(m.get(name(f)) ?? []), f]);
       for (const [n, l] of m) add(`${prefix}:${n}`, n, null, l);
     };
     if (sort === 'model') split('m', (f) => f.model);
@@ -55,7 +56,7 @@
         for (const f of all) seen.add(f.id);
         add(`g:${g.id}`, g.name, g.id, all);
       }
-      const rest = dmx.patch.filter((f) => !seen.has(f.id));
+      const rest = patch.filter((f) => !seen.has(f.id));
       if (rest.length) add('g:-', dmx.groups.length ? 'Sans groupe' : 'Toutes les fixtures', null, rest);
     }
     return out;
@@ -85,9 +86,9 @@
 </script>
 
 <div class="bar">
-  <button onclick={() => select(ids(dmx.patch))}>Tout</button>
+  <button onclick={() => select(ids(patch))}>Tout</button>
   <button onclick={() => select([])} disabled={dmx.selection.length === 0}>Aucun</button>
-  <span class="count"><b>{dmx.selection.length}</b> / {dmx.patch.length}</span>
+  <span class="count"><b>{dmx.selection.length}</b> / {patch.length}</span>
   <button disabled={dmx.selection.length === 0} title="Crée un groupe avec la sélection" onclick={saveGroup}>+ Groupe</button>
   <span class="sep"></span>
   <span class="lbl">Ranger par</span>

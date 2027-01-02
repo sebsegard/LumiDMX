@@ -9,10 +9,11 @@
   // `itemMove`, et `playbackAssign` (envoi vers la vue Live, via shows.ts).
   // Le brouillon de chaser est local jusqu'à « Enregistrer ».
   import { dmx, cmd, showError, type Chaser, type ChaserMode, type SceneSummary, type CueList, type Target } from './dmx.svelte';
-  import { MODE_LABEL, assignToFreeSlot, programmerEmpty, sceneName, recordScene, nothingToRecord, askWithFx, playingScenes, captureScene } from './shows';
+  import { MODE_LABEL, stepLabel, assignToFreeSlot, programmerEmpty, sceneName, recordScene, nothingToRecord, askWithFx, playingScenes, captureScene } from './shows';
   import SaveCurrent from './SaveCurrent.svelte';
   import LaunchArmed from './LaunchArmed.svelte';
   import QueueIcon from './QueueIcon.svelte';
+  import { BEATS, beatLabel } from './fxshapes';
   import CueListEditor from './CueListEditor.svelte';
 
   /** Liste de cues en cours de modification (éditeur de droite). */
@@ -102,13 +103,13 @@
   }
 
   // ---- Éditeur de chaser
-  type Draft = { id: number | null; name: string; steps: number[]; holdMs: number; fadeMs: number; mode: ChaserMode; folder: string };
-  const blank = (): Draft => ({ id: null, name: '', steps: [], holdMs: 1000, fadeMs: 0, mode: 'loop', folder: current });
+  type Draft = { id: number | null; name: string; steps: number[]; holdMs: number; fadeMs: number; mode: ChaserMode; folder: string; beats: number | null; beatFade: number };
+  const blank = (): Draft => ({ id: null, name: '', steps: [], holdMs: 1000, fadeMs: 0, mode: 'loop', folder: current, beats: 1, beatFade: 0 });
   let draft = $state<Draft>(blank());
   let addScene = $state<number | ''>('');
 
   function edit(c: Chaser) {
-    draft = { id: c.id, name: c.name, steps: [...c.steps], holdMs: c.holdMs, fadeMs: c.fadeMs, mode: c.mode, folder: c.folder };
+    draft = { id: c.id, name: c.name, steps: [...c.steps], holdMs: c.holdMs, fadeMs: c.fadeMs, mode: c.mode, folder: c.folder, beats: c.beats ?? null, beatFade: c.beatFade };
   }
   function moveStep(i: number, d: number) {
     const j = i + d;
@@ -127,6 +128,8 @@
       fade_ms: Math.max(0, Math.round(draft.fadeMs || 0)),
       mode: draft.mode,
       folder: draft.id === null ? current : null,
+      beats: draft.beats,
+      beat_fade: draft.beatFade,
     });
     draft = blank();
   }
@@ -175,10 +178,37 @@
             {#each Object.entries(MODE_LABEL) as [k, l]}<option value={k}>{l}</option>{/each}
           </select>
         </label>
-        <label>Maintien (ms) <input type="number" min="0" step="50" bind:value={draft.holdMs} /></label>
-        <label>Fondu (ms) <input type="number" min="0" step="50" bind:value={draft.fadeMs} /></label>
+        <label>Durée des pas
+          <select value={draft.beats === null ? 'ms' : 'beats'} onchange={(e) => (draft.beats = e.currentTarget.value === 'ms' ? null : 1)}>
+            <option value="beats">Calée sur le tempo</option>
+            <option value="ms">En millisecondes</option>
+          </select>
+        </label>
+        {#if draft.beats === null}
+          <label>Maintien (ms) <input type="number" min="0" step="50" bind:value={draft.holdMs} /></label>
+          <label>Fondu (ms) <input type="number" min="0" step="50" bind:value={draft.fadeMs} /></label>
+        {:else}
+          <label>Fondu entre les pas
+            <select bind:value={draft.beatFade}>
+              <option value={0}>Aucun (coupe franche)</option>
+              <option value={0.25}>¼ du pas</option>
+              <option value={0.5}>½ du pas</option>
+              <option value={1}>Tout le pas</option>
+            </select>
+          </label>
+        {/if}
       </div>
-      <p class="hint">Durée d'un pas : {draft.holdMs + draft.fadeMs} ms{bpm ? ` (≈ ${bpm} BPM)` : ''}.</p>
+      {#if draft.beats === null}
+        <p class="hint">Durée d'un pas : {draft.holdMs + draft.fadeMs} ms{bpm ? ` (≈ ${bpm} BPM)` : ''}.</p>
+      {:else}
+        <div class="beats">
+          <span class="hint">Temps par pas</span>
+          {#each BEATS as b}<button class={{ sel: draft.beats === b }} onclick={() => (draft.beats = b)}>{beatLabel(b)}</button>{/each}
+        </div>
+        <p class="hint">
+          Au tempo actuel ({dmx.bpm.toFixed(0)} BPM) : {Math.round((draft.beats * 60000) / dmx.bpm)} ms par pas{draft.steps.length > 1 && draft.mode === 'loop' ? `, tour complet en ${beatLabel(draft.beats * draft.steps.length)} temps` : ''}.
+        </p>
+      {/if}
       <ol class="steps">
         {#each draft.steps as id, i (i)}
           <li>
@@ -268,7 +298,7 @@
       <span class="ico chaser" title="Chaser">↻</span>
       <div class="info">
         <span class="name">{c.name}</span>
-        <span class="meta">{c.steps.length} pas · {MODE_LABEL[c.mode]} · {c.holdMs + c.fadeMs} ms</span>
+        <span class="meta">{c.steps.length} pas · {MODE_LABEL[c.mode]} · {stepLabel(c)}</span>
       </div>
       {@render transport({ kind: 'chaser', id: c.id })}
       <button onclick={() => edit(c)}>Modifier</button>
@@ -297,6 +327,21 @@
 {/snippet}
 
 <style>
+  .beats {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .beats button {
+    flex: 1;
+    padding: 5px 0;
+    font: 12px var(--mono);
+  }
+  .beats .sel {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #111;
+  }
   .scenes {
     flex: 1;
     display: grid;

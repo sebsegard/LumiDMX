@@ -44,6 +44,8 @@ export interface FixtureView {
   heads?: number[][];
   /** Numéro FX (ordre des effets « numéro du patch »). */
   fxPos?: number | null;
+  /** Canaux réservés à la machine à fumée (positions) : hors de l'éclairage. */
+  claimed?: number[];
 }
 export interface Group { id: number; name: string; fixtures: number[] }
 export type Vec3 = [number, number, number];
@@ -60,7 +62,15 @@ export interface ProjectInfo { name: string; modified: number; fixtures: number 
 export interface SceneSummary { id: number; name: string; fixtures: number; channels: number; folder: string; effects: number }
 // Chaser : suite de scènes (steps = ids de scènes) enchaînées avec maintien et fondu.
 export type ChaserMode = 'loop' | 'pingPong' | 'random' | 'once';
-export interface Chaser { id: number; name: string; steps: number[]; holdMs: number; fadeMs: number; mode: ChaserMode; folder: string }
+export interface Chaser { id: number; name: string; steps: number[]; holdMs: number; fadeMs: number; mode: ChaserMode; folder: string;
+  /** Calé sur le tempo : temps par pas (absent : durées en ms), et part du pas en fondu (0 à 1). */
+  beats?: number | null; beatFade: number }
+/** Machine à fumée ou à brouillard : réglages (projet) et état de marche. Canaux = positions dans la fixture. */
+export interface Atmos {
+  fixture: number; output: number; fan: number | null; level: number; fanLevel: number;
+  cycle: boolean; onS: number; everyS: number; jetS: number;
+  auto: boolean; on: boolean; jet: boolean; blowing: boolean; nextIn: number | null;
+}
 /** Ce qu'un playback, une touche ou un message MIDI déclenche. */
 export type Target = { kind: 'scene' | 'chaser' | 'cueList'; id: number };
 /** Liste de cues : chaque GO de son playback passe à la cue suivante. */
@@ -89,7 +99,7 @@ export interface SceneFxView { scene: number; name: string; level: number; adjus
 /** Action déclenchable par une commande MIDI ou une touche clavier (exécutée par le moteur). */
 export type MidiAction =
   | { type: 'playbackLevel' | 'playbackGo' | 'playbackFlash' | 'playbackNext'; index: number }
-  | { type: 'master' | 'blackout' | 'tap' | 'pageNext' | 'pagePrev' | 'fxAllOff' | 'releaseAll' | 'reset' | 'armedGo' }
+  | { type: 'master' | 'blackout' | 'tap' | 'pageNext' | 'pagePrev' | 'fxAllOff' | 'releaseAll' | 'reset' | 'armedGo' | 'atmosRun' | 'atmosJet' }
   | { type: 'fxToggle' | 'fxLevel'; category: FxCategory; slot: number }
   | { type: 'targetGo' | 'targetFlash' | 'cueBack'; target: Target }
   | { type: 'dmxChannels'; channels: number[] }
@@ -135,6 +145,9 @@ export const dmx = $state({
   projects: [] as ProjectInfo[],
   scenes: [] as SceneSummary[],
   chasers: [] as Chaser[],
+  /** Machines à fumée et à brouillard ; panneau ouvert sur cet écran. */
+  atmos: [] as Atmos[],
+  atmosOpen: false,
   playbacks: [] as Playback[],
   /** État des playbacks par emplacement. */
   pb: {} as Record<number, PbState>,
@@ -314,6 +327,7 @@ export function connect() {
       case 'project': dmx.project = { name: m.name, dirty: m.dirty }; break;
       case 'projects': dmx.projects = m.list; break;
       case 'scenes': dmx.scenes = m.scenes; break;
+      case 'atmos': dmx.atmos = m.machines; break;
       case 'chasers': dmx.chasers = m.chasers; break;
       case 'playbacks': dmx.playbacks = m.playbacks; break;
       case 'fx':

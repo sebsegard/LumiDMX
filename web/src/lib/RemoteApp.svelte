@@ -12,7 +12,9 @@
   // dans localStorage (propres à l'appareil).
   import MusicButton from './MusicButton.svelte';
   import { dmx, cmd, live, type Playback, type PbState } from './dmx.svelte';
-  import { PAGES, perPage, targetName, cueLabel } from './shows';
+  import { PAGES, perPage, targetName, cueLabel, playingChasers, stepLabel } from './shows';
+  import AtmosPanel from './AtmosPanel.svelte';
+  import ChaserBeats from './ChaserBeats.svelte';
   import { CATEGORIES, SHAPE_LABEL } from './fxshapes';
   import QuickButtons from './QuickButtons.svelte';
   import ResetButton from './ResetButton.svelte';
@@ -202,6 +204,12 @@
         <button class="tap" onpointerdown={() => (cmd({ t: 'tap' }), buzz(8))}>TAP</button>
         <MusicButton remote />
       </section>
+      {#each playingChasers() as c (c.chaser.id)}
+        <section class="fxcat">
+          <h3>Chaser « {c.chaser.name} » · {stepLabel(c.chaser)} par pas</h3>
+          <ChaserBeats chaser={c.chaser} />
+        </section>
+      {/each}
       {#each CATEGORIES as c}
         <section class="fxcat">
           <h3>{c.label}</h3>
@@ -230,6 +238,12 @@
           <input type="range" min="0" max="255" value={dmx.master} oninput={(e) => live('master', { t: 'master', v: +e.currentTarget.value })} />
         </label>
       </section>
+      {#if dmx.atmos.length}
+        <section class="groups">
+          <h3>Fumée et brouillard</h3>
+          <AtmosPanel compact />
+        </section>
+      {/if}
       <section class="groups">
         <h3>Groupes</h3>
         {#each dmx.groups as g (g.id)}

@@ -249,14 +249,22 @@ impl Setlist {
 /// Pas d'un chaser joué par un clip, `e` secondes après le début du clip :
 /// (pas courant, pas précédent, avancement du fondu enchaîné 0..1). Déterministe : la même date
 /// donne toujours le même pas (on peut rembobiner).
+/// `bpm` : tempo de la timeline, pour un chaser calé sur les temps.
 /// `seed` (l'id du clip) varie le tirage Random d'un clip à l'autre.
-pub fn chaser_at(ch: &Chaser, e: f64, seed: u32) -> Option<(usize, Option<usize>, f32)> {
+pub fn chaser_at(ch: &Chaser, e: f64, seed: u32, bpm: f32) -> Option<(usize, Option<usize>, f32)> {
     let n = ch.steps.len();
     if n == 0 {
         return None;
     }
     // k = nombre de pas écoulés depuis le début du clip ; le pas affiché s'en déduit selon le mode.
-    let period = ((ch.fade_ms + ch.hold_ms).max(50) as f64) / 1000.0;
+    // Calé sur le tempo : les pas comptent leurs temps depuis le début du clip.
+    let (period, fade) = match ch.beats {
+        Some(b) => {
+            let p = b as f64 * 60.0 / (bpm as f64).max(1.0);
+            (p, p * ch.beat_fade as f64)
+        }
+        None => (((ch.fade_ms + ch.hold_ms).max(50) as f64) / 1000.0, ch.fade_ms as f64 / 1000.0),
+    };
     let k = (e.max(0.0) / period).floor() as u64;
     let step = |k: u64| -> usize {
         match ch.mode {
@@ -283,7 +291,7 @@ pub fn chaser_at(ch: &Chaser, e: f64, seed: u32) -> Option<(usize, Option<usize>
     // Pas précédent (source du fondu enchaîné), sauf s'il est identique au courant (Once en fin,
     // tirage Random répété) : pas de fondu.
     let prev = if k > 0 { Some(step(k - 1)).filter(|p| *p != cur) } else { None };
-    let t = if ch.fade_ms == 0 { 1.0 } else { ((e - k as f64 * period) * 1000.0 / ch.fade_ms as f64).clamp(0.0, 1.0) as f32 };
+    let t = if fade <= 0.0 { 1.0 } else { ((e - k as f64 * period) / fade).clamp(0.0, 1.0) as f32 };
     Some((cur, prev, t))
 }
 
@@ -310,17 +318,23 @@ mod tests {
 
     #[test]
     fn chaser_steps_by_time() {
-        let ch = Chaser { id: 1, name: "c".into(), steps: vec![1, 2, 3], hold_ms: 900, fade_ms: 100, mode: ChaserMode::Loop, folder: String::new() };
-        assert_eq!(chaser_at(&ch, 0.0, 1), Some((0, None, 0.0)));
-        let (s, p, t) = chaser_at(&ch, 1.05, 1).unwrap();
+        let ch = Chaser { id: 1, name: "c".into(), steps: vec![1, 2, 3], hold_ms: 900, fade_ms: 100, mode: ChaserMode::Loop, folder: String::new(), beats: None, beat_fade: 0.0 };
+        assert_eq!(chaser_at(&ch, 0.0, 1, 120.0), Some((0, None, 0.0)));
+        let (s, p, t) = chaser_at(&ch, 1.05, 1, 120.0).unwrap();
         assert_eq!((s, p), (1, Some(0)));
         assert!((t - 0.5).abs() < 1e-4);
-        assert_eq!(chaser_at(&ch, 3.5, 1).unwrap().0, 0); // boucle
+        assert_eq!(chaser_at(&ch, 3.5, 1, 120.0).unwrap().0, 0); // boucle
         let pp = Chaser { mode: ChaserMode::PingPong, ..ch.clone() };
-        let seq: Vec<usize> = (0..6).map(|k| chaser_at(&pp, k as f64 + 0.5, 1).unwrap().0).collect();
+        let seq: Vec<usize> = (0..6).map(|k| chaser_at(&pp, k as f64 + 0.5, 1, 120.0).unwrap().0).collect();
         assert_eq!(seq, vec![0, 1, 2, 1, 0, 1]);
-        let once = Chaser { mode: ChaserMode::Once, ..ch };
-        assert_eq!(chaser_at(&once, 10.0, 1).unwrap().0, 2);
+        let once = Chaser { mode: ChaserMode::Once, ..ch.clone() };
+        assert_eq!(chaser_at(&once, 10.0, 1, 120.0).unwrap().0, 2);
+        // Calé sur le tempo : un demi-temps par pas à 120 BPM = 250 ms, fondu sur la moitié du pas.
+        let sync = Chaser { beats: Some(0.5), beat_fade: 0.5, ..ch };
+        let seq: Vec<usize> = (0..4).map(|k| chaser_at(&sync, k as f64 * 0.25 + 0.2, 1, 120.0).unwrap().0).collect();
+        assert_eq!(seq, vec![0, 1, 2, 0]);
+        assert!((chaser_at(&sync, 0.3125, 1, 120.0).unwrap().2 - 0.5).abs() < 1e-4);
+        assert_eq!(chaser_at(&sync, 0.6, 1, 60.0).unwrap().0, 1);
     }
 
     #[test]

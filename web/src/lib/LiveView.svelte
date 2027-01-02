@@ -13,7 +13,8 @@
   import LaunchArmed from './LaunchArmed.svelte';
   import QueueIcon from './QueueIcon.svelte';
   import { dmx, cmd, live, type Playback, type PbState } from './dmx.svelte';
-  import { PAGES, perPage, targetName, cueLabel } from './shows';
+  import { PAGES, perPage, targetName, cueLabel, stepLabel } from './shows';
+  import ChaserBeats from './ChaserBeats.svelte';
 
   // Page affichée, retenue quand on change d'onglet (et après rechargement).
   let page = $state(Math.max(0, Math.min(PAGES - 1, Number(localStorage.getItem('lumidmx.live.page')) || 0)));
@@ -59,6 +60,7 @@
   function value(p: Playback | undefined) {
     return p ? `${p.target.kind}:${p.target.id}` : '';
   }
+  const chaserOf = (p: Playback) => (p.target.kind === 'chaser' ? dmx.chasers.find((c) => c.id === p.target.id) : undefined);
   function steps(p: Playback) {
     return p.target.kind === 'chaser' ? (dmx.chasers.find((c) => c.id === p.target.id)?.steps.length ?? 0) : 0;
   }
@@ -281,7 +283,7 @@
     <span class="pnum">{slot + 1}{#if p?.button === 'flash'}<em> ⚡</em>{/if}{#if isArmed(slot)}<b class="wait">en attente</b>{/if}</span>
     {#if p}
       <span class="pname">{targetName(p.target)}</span>
-      {#if p.target.kind === 'chaser'}<span class="pstep">pas {(st?.step ?? 0) + 1}/{steps(p)}</span>{/if}
+      {#if p.target.kind === 'chaser'}<span class="pstep">pas {(st?.step ?? 0) + 1}/{steps(p)}{chaserOf(p) ? ` · ${stepLabel(chaserOf(p)!)}` : ''}</span>{/if}
       {#if p.target.kind === 'cueList'}<span class="pstep">{cueLabel(p.target, st?.step, !!st?.on)}</span>{/if}
       <span class="plevel" style:width="{(st?.level ?? 0) * 100}%"></span>
     {:else}
@@ -298,6 +300,7 @@
       {/if}
       {@render armBtn(slot)}
     </div>
+    {#if st?.on && chaserOf(p)}<ChaserBeats chaser={chaserOf(p)!} small />{/if}
   {/if}
   </div>
 {/snippet}
@@ -329,6 +332,7 @@
           pas {(st?.step ?? 0) + 1}/{steps(p)}
           <button class="next" onclick={() => cmd({ t: 'playbackNext', slot })} title="Pas suivant">▶▶</button>
         </div>
+        {#if chaserOf(p)}<ChaserBeats chaser={chaserOf(p)!} small />{/if}
       {/if}
       {#if p.target.kind === 'cueList'}
         <div class="step">

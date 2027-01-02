@@ -19,6 +19,7 @@
 mod ai;
 #[cfg(target_os = "android")]
 mod android;
+mod atmos;
 mod audio;
 mod connect;
 #[cfg(not(target_os = "android"))]

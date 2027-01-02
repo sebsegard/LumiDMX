@@ -30,6 +30,7 @@
   import QuickButtons from './lib/QuickButtons.svelte';
   import OutputPanel from './lib/OutputPanel.svelte';
   import ResetButton from './lib/ResetButton.svelte';
+  import AtmosPanel from './lib/AtmosPanel.svelte';
   import { android, openViz } from './lib/platform';
 
   connect();
@@ -143,6 +144,14 @@
       Master {Math.round((dmx.master / 255) * 100)}%
     </button>
   {/if}
+  {#if dmx.atmos.length}
+    <!-- Machines à fumée : témoin et accès au panneau ; absent sans machine dans le patch. -->
+    <button
+      class={['smoke', { run: dmx.atmos.some((a) => a.on), blow: dmx.atmos.some((a) => a.blowing) }]}
+      title={`Fumée : ${dmx.atmos.some((a) => a.blowing) ? 'souffle en ce moment' : dmx.atmos.some((a) => a.on) ? 'en marche' : 'à l’arrêt'} — cliquer pour régler`}
+      aria-label="Machines à fumée"
+      onclick={() => (dmx.atmosOpen = true)}>☁</button>
+  {/if}
   <QuickButtons />
   <ResetButton />
   <button class={['danger', { on: dmx.blackout }]} onclick={() => cmd({ t: 'blackout', on: !dmx.blackout })}>
@@ -153,6 +162,17 @@
 </header>
 
 {#if outputPanel}<OutputPanel onclose={() => (outputPanel = false)} />{/if}
+{#if dmx.atmosOpen}
+  <div class="backdrop" role="presentation" onclick={() => (dmx.atmosOpen = false)}></div>
+  <div class="atmos" role="dialog" aria-label="Fumée et brouillard">
+    <div class="atmoshead">
+      <h2>Fumée et brouillard</h2>
+      <button onclick={() => (dmx.atmosOpen = false)} aria-label="Fermer">✕</button>
+    </div>
+    <p>Indépendantes de l'éclairage : ni les scènes, ni le Blackout, ni le Reset ne les arrêtent.</p>
+    <AtmosPanel />
+  </div>
+{/if}
 
 {#if tab === 'projet'}
   <ProjectView />
@@ -186,6 +206,53 @@
 {/if}
 
 <style>
+  .smoke {
+    font-size: 16px;
+    line-height: 1;
+    color: var(--muted);
+  }
+  .smoke.run {
+    color: var(--ok);
+    border-color: var(--ok);
+  }
+  .smoke.blow {
+    background: var(--ok);
+    color: #fff;
+  }
+  .backdrop {
+    position: fixed;
+    inset: 0;
+    background: #0009;
+    z-index: 20;
+  }
+  .atmos {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: min(520px, 94vw);
+    max-height: 92vh;
+    overflow-y: auto;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 16px 18px;
+    z-index: 21;
+  }
+  .atmoshead {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .atmoshead h2 {
+    margin: 0;
+    font-size: 16px;
+  }
+  .atmos p {
+    font-size: 12px;
+    color: var(--muted);
+    margin: 6px 0 12px;
+  }
   header {
     display: flex;
     align-items: center;

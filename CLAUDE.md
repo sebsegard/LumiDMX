@@ -21,6 +21,8 @@ Le moteur détient tout l'état ; l'interface envoie des commandes et affiche le
   (`Engine::sound_tick`, `midi_msg` sans apprentissage). Presets : `show::Preset` + `Scene::refs`
   (valeurs réécrites dans les scènes quand le preset change). Listes de cues : `show::CueList`,
   `Target::CueList`, lecture dans `playback.rs` (`cue_go`, `cue_values`, suivi).
+- `src/atmos.rs` : machines à fumée / brouillard (`Show::atmos`), canaux réservés retirés de l'éclairage à chaque
+  `rebuild` et écrits en dernier par `render_at`. Panneau `AtmosPanel.svelte`.
 - `src/ai/` : couche d'actions pour les assistants IA (analyse audio `audio.rs`, description
   générique du matériel `rig.rs`), et `src/mcp.rs` : serveur MCP (`POST /mcp` local, passerelle
   stdio `lumidmx --mcp`). Spécification et avancement : `docs/MCP.md`. Rien n'y est propre au parc

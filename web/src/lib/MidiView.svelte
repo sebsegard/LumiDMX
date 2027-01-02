@@ -33,6 +33,8 @@
     { type: 'blackout', label: 'Blackout (bascule)', group: 'Général' },
     { type: 'tap', label: 'TAP tempo', group: 'Général' },
     { type: 'reset', label: 'Reset (tout arrêter, scène de départ)', group: 'Général' },
+    { type: 'atmosRun', label: 'Machines à fumée : marche / arrêt', group: 'Fumée' },
+    { type: 'atmosJet', label: 'Machines à fumée : jet', group: 'Fumée' },
     { type: 'quickStrobe', label: 'Bouton Strobe', group: 'Boutons rapides' },
     { type: 'quickMagic', label: 'Bouton Magic', group: 'Boutons rapides' },
     { type: 'quickBlinder', label: 'Bouton Blinder', group: 'Boutons rapides' },

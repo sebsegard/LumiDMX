@@ -51,7 +51,7 @@ export function defaultStage(patch: FixtureView[], size: StageSize = { room: [10
   // Projecteurs : lyres réparties sur les deux ponts, les autres sur le pont de face.
   const infos = patch.map(fixtureInfo);
   const moving = infos.filter((f) => f.moving);
-  const others = infos.filter((f) => !f.moving);
+  const others = infos.filter((f) => !f.moving && f.type !== 'smoke');
   const fixtures: FixturePlace[] = [];
   const spread = (n: number, width: number) => Array.from({ length: n }, (_, i) => (n === 1 ? 0 : -width / 2 + (width * i) / (n - 1)));
   // Les spots (gobos) au contre, les wash à la face.
@@ -67,5 +67,7 @@ export function defaultStage(patch: FixtureView[], size: StageSize = { room: [10
     // Lumière de face : vers les musiciens, à hauteur de visage.
     fixtures.push({ fixture: others[i].id, pos, rot: Stage3D.aim(pos, [x * 0.45, sh + 1.5, front - 1.3]) });
   });
+  // Machines à fumée : au sol, au fond à cour.
+  infos.filter((f) => f.type === 'smoke').forEach((f, i) => fixtures.push({ fixture: f.id, pos: [sw / 2 - 0.4 - i * 0.5, sh, back + 0.4], rot: [0, 0, 0] }));
   return { room: [W, D, H], haze: 0.35, objects, fixtures, nextId: id };
 }

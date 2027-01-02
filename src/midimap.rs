@@ -64,6 +64,10 @@ pub enum MidiAction {
     CueBack { target: Target },
     /// Enchaînement : morceau suivant (lancé aussitôt).
     SetlistNext,
+    /// Machines à fumée : marche / arrêt de toutes.
+    AtmosRun,
+    /// Machines à fumée : jet manuel de toutes (sa durée est réglée par machine).
+    AtmosJet,
 }
 
 /// Un mapping : la commande (contrôleur, type, canal, numéro) et l'action qu'elle déclenche.
