@@ -131,11 +131,11 @@
   <div class="tempo">
     <button class="tap" title="Tapez en rythme pour régler le tempo des effets ; il ne suit alors plus la musique" onpointerdown={() => cmd({ t: 'tap' })}>TAP</button>
     {#if !android}<MusicButton />{/if}
-    <button class="bpm" title={`Tempo des effets : ${dmx.bpm.toFixed(1)} BPM, ${musicTempo ? 'donné par la musique' : 'réglé à la main'} — réglage fin dans FX`} onclick={() => (tab = 'fx')}>
+    <div class="bpm" title={`Tempo des effets : ${dmx.bpm.toFixed(1)} BPM, ${musicTempo ? 'donné par la musique' : 'réglé à la main'}`}>
       <span class={['beat', { odd: dmx.beat % 2 === 1 }]}></span>
       <span class="mono">{dmx.bpm.toFixed(0)}</span>
       <span class="from">{musicTempo ? '♫' : '☝'}</span>
-    </button>
+    </div>
   </div>
   {#if dmx.master < 255}
     <!-- Le grand master n'a plus de fader ici (télécommande, MIDI) : témoin s'il est baissé. -->
@@ -329,7 +329,8 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    background: transparent;
+    padding: 0 8px;
+    cursor: default;
   }
   .from {
     color: var(--accent);

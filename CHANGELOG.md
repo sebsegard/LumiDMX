@@ -10,6 +10,7 @@ la synthèse des fonctions ; ce fichier détaille ce qui change d'une version à
 - **Ajouter un effet à la scène en cours** (onglet FX) : quand une scène est allumée, chaque effet live a un bouton
   « ＋ Ajouter à « … » » qui le transfère dans la scène avec ses réglages. « Enregistrer dans la scène » le garde,
   « Annuler » revient en arrière. Un effet de scène peut aussi être retiré (« ✕ Retirer »).
+- **Tempo** (en-tête) : sa valeur est un simple affichage, elle n'ouvre plus l'onglet FX.
 
 ## 0.6.2 (1er janvier 2027)
 
