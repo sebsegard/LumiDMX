@@ -3,7 +3,7 @@
 Les nouveautés de LumiDMX, de la plus récente à la plus ancienne. Le [README](README.md) donne
 la synthèse des fonctions ; ce fichier détaille ce qui change d'une version à l'autre.
 
-## À venir
+## 0.7.0 (2 janvier 2027)
 
 - **Effets couleur** : nouvelle forme « 1/2 », comme en Beam. Un appareil sur deux prend la première couleur, les
   autres la seconde, puis ils échangent.
